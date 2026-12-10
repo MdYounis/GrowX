@@ -43,7 +43,7 @@ export interface ThankYouVerificationResult {
   reason?: 'missing_token' | 'invalid_token' | 'expired_token' | 'pending_payment' | 'payment_failed' | 'not_found';
   registration_id?: string;
   member_name?: string;
-  google_form_url?: string;
+  profile_form_url?: string;
 }
 
 export interface RegistrationProcessResult {
@@ -771,7 +771,7 @@ export class RegistrationService {
    */
   verifyThankYouAccess(
     token: string | undefined,
-    deps: { thankYouTokenSecret?: string; googleFormUrl?: string } = {},
+    deps: { thankYouTokenSecret?: string } = {},
     nowMs = Date.now(),
   ): ThankYouVerificationResult {
     const tokenCheck = verifySignedThankYouToken(
@@ -807,17 +807,21 @@ export class RegistrationService {
       };
     }
 
-    const safeGoogleFormUrl =
-      deps.googleFormUrl && isAllowedOutboundWebhookUrl(deps.googleFormUrl)
-        ? deps.googleFormUrl.trim()
-        : '';
+    const prefillParams = new URLSearchParams();
+    if (record.data.full_name) prefillParams.set('name', record.data.full_name);
+    if (record.data.whatsapp_number) {
+      prefillParams.set('whatsapp', record.data.whatsapp_number);
+    }
+    if (record.data.email) prefillParams.set('email', record.data.email);
+    const paymentRef = record.razorpay_payment_id || record.registration_id;
+    if (paymentRef) prefillParams.set('payment_id', paymentRef);
 
     return {
       verified: true,
       statusCode: 200,
       registration_id: record.registration_id,
       member_name: record.data.full_name,
-      google_form_url: safeGoogleFormUrl,
+      profile_form_url: `/family-profile?${prefillParams.toString()}`,
     };
   }
 

@@ -36,8 +36,8 @@ export const SITE_CONFIG = {
   checkoutUrl: resolveSafeUrl(import.meta.env.VITE_CHECKOUT_URL),
   // Configurable "Watch How It Works (1 Min)" video URL
   howItWorksVideoUrl: resolveSafeUrl(import.meta.env.VITE_HOW_IT_WORKS_VIDEO_URL),
-  // Configurable Google Form URL for post-payment profile completion on /thank-you
-  googleFormUrl: resolveSafeUrl(import.meta.env.VITE_GOOGLE_FORM_URL),
+  // Internal custom-coded Family & Student Profile Form route (opens from /thank-you CTA)
+  profileFormPath: '/family-profile',
   // Configurable Google Apps Script Web App URL for Family & Student Profile Form (Sheet 1)
   googleSheetsWebAppUrl: resolveSafeUrl(
     import.meta.env.VITE_GOOGLE_SHEETS_WEBAPP_URL,
@@ -52,9 +52,3 @@ export const SITE_CONFIG = {
     terms: '/terms-and-conditions',
   } as Record<LegalPageKey, string>,
 } as const;
-
-/**
- * Configurable Google Form link for the /thank-you "Complete Your Profile Now" CTA.
- * Set VITE_GOOGLE_FORM_URL or GOOGLE_FORM_URL in environment variables when ready.
- */
-export const GOOGLE_FORM_URL: string = SITE_CONFIG.googleFormUrl;

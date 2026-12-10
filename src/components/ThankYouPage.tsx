@@ -4,14 +4,12 @@ import {
   Bell,
   Gift,
   GraduationCap,
-  Info,
   Layers,
   Loader2,
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { GOOGLE_FORM_URL, SITE_CONFIG } from '../config/siteConfig';
-import { isSafeHttpUrl } from '../utils/validation';
+import { SITE_CONFIG } from '../config/siteConfig';
 
 interface ThankYouBenefitItem {
   id: 'alerts' | 'resources' | 'giveaways' | 'reminders';
@@ -107,7 +105,7 @@ type VerificationState =
   | { status: 'loading' }
   | {
       status: 'verified';
-      googleFormUrl: string;
+      profileFormUrl: string;
       registrationId?: string;
     }
   | {
@@ -120,7 +118,6 @@ export const ThankYouPage: React.FC = () => {
     status: 'loading',
   });
   const [studentImgFailed, setStudentImgFailed] = useState(false);
-  const [showFormConfigNotice, setShowFormConfigNotice] = useState(false);
 
   useEffect(() => {
     document.title = 'Thank You — GrowX by Wavorz Services';
@@ -192,18 +189,20 @@ export const ThankYouPage: React.FC = () => {
           verified?: boolean;
           reason?: string;
           registration_id?: string;
-          google_form_url?: string;
+          profile_form_url?: string;
         };
 
         if (!cancelled) {
           if (res.ok && body.verified === true) {
-            const candidateFormUrl = body.google_form_url || GOOGLE_FORM_URL || '';
+            const candidatePath =
+              typeof body.profile_form_url === 'string' &&
+              body.profile_form_url.startsWith('/family-profile')
+                ? body.profile_form_url
+                : SITE_CONFIG.profileFormPath;
             setVerification({
               status: 'verified',
               registrationId: body.registration_id,
-              googleFormUrl: isSafeHttpUrl(candidateFormUrl)
-                ? candidateFormUrl
-                : '',
+              profileFormUrl: candidatePath,
             });
           } else {
             setVerification({
@@ -343,8 +342,8 @@ export const ThankYouPage: React.FC = () => {
     );
   }
 
-  // VERIFIED PAYMENT SUCCESS — EXACT RECREATION OF REFERENCE SCREENSHOT
-  const resolvedGoogleFormUrl = verification.googleFormUrl;
+  // VERIFIED PAYMENT SUCCESS — DIRECT LINK TO CUSTOM FAMILY & STUDENT PROFILE FORM
+  const resolvedProfileFormUrl = verification.profileFormUrl || SITE_CONFIG.profileFormPath;
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-gradient-to-b from-[#F5EEFF] via-[#FBF8FF] to-[#F4ECFF] px-3.5 sm:px-6 pt-4 sm:pt-8 pb-7 sm:pb-14 flex flex-col items-center justify-center">
@@ -469,48 +468,15 @@ export const ThankYouPage: React.FC = () => {
           </ul>
         </section>
 
-        {/* Primary CTA Button — Sleek Single-Line Pill Linked to Configurable GOOGLE_FORM_URL */}
+        {/* Primary CTA Button — Direct Link to Custom GrowX Family & Student Profile Form */}
         <div className="mt-4 sm:mt-7 w-full flex flex-col items-center">
-          {resolvedGoogleFormUrl ? (
-            <a
-              href={resolvedGoogleFormUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 sm:gap-3 rounded-full bg-gradient-to-b from-[#9B48F6] via-[#7525E0] to-[#5112B2] hover:brightness-105 active:scale-[0.99] transition-all px-6 sm:px-11 py-2.5 sm:py-3.5 min-h-[46px] sm:min-h-[58px] sm:min-w-[420px] text-[15px] sm:text-[1.3rem] font-bold text-white whitespace-nowrap shadow-[0_12px_26px_-6px_rgba(96,32,184,0.52),inset_0_1px_1px_rgba(255,255,255,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
-            >
-              <span>Complete Your Profile Now</span>
-              <ArrowRight className="w-4 h-4 sm:w-5.5 sm:h-5.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowFormConfigNotice(true)}
-              className="inline-flex items-center justify-center gap-2 sm:gap-3 rounded-full bg-gradient-to-b from-[#9B48F6] via-[#7525E0] to-[#5112B2] hover:brightness-105 active:scale-[0.99] transition-all px-6 sm:px-11 py-2.5 sm:py-3.5 min-h-[46px] sm:min-h-[58px] sm:min-w-[420px] text-[15px] sm:text-[1.3rem] font-bold text-white whitespace-nowrap shadow-[0_12px_26px_-6px_rgba(96,32,184,0.52),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
-            >
-              <span>Complete Your Profile Now</span>
-              <ArrowRight className="w-4 h-4 sm:w-5.5 sm:h-5.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />
-            </button>
-          )}
-
-          {showFormConfigNotice && !resolvedGoogleFormUrl && (
-            <div
-              role="status"
-              className="mt-3 max-w-md rounded-2xl bg-white/95 border border-[#DDD6FE] px-4 py-2.5 flex items-start gap-2.5 text-left text-xs sm:text-[13px] text-[#30145C] shadow-sm"
-            >
-              <Info className="w-4 h-4 text-[#6D28D9] shrink-0 mt-0.5" aria-hidden="true" />
-              <p>
-                Your profile Google Form link has not been connected yet. Set{' '}
-                <code className="rounded bg-[#F5EEFF] px-1.5 py-0.5 font-mono text-[11.5px] text-[#6D28D9]">
-                  GOOGLE_FORM_URL
-                </code>{' '}
-                (or{' '}
-                <code className="rounded bg-[#F5EEFF] px-1.5 py-0.5 font-mono text-[11.5px] text-[#6D28D9]">
-                  VITE_GOOGLE_FORM_URL
-                </code>
-                ) to link this button directly to your onboarding form.
-              </p>
-            </div>
-          )}
+          <a
+            href={resolvedProfileFormUrl}
+            className="inline-flex items-center justify-center gap-2 sm:gap-3 rounded-full bg-gradient-to-b from-[#9B48F6] via-[#7525E0] to-[#5112B2] hover:brightness-105 active:scale-[0.99] transition-all px-6 sm:px-11 py-2.5 sm:py-3.5 min-h-[46px] sm:min-h-[58px] sm:min-w-[420px] text-[15px] sm:text-[1.3rem] font-bold text-white whitespace-nowrap shadow-[0_12px_26px_-6px_rgba(96,32,184,0.52),inset_0_1px_1px_rgba(255,255,255,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+          >
+            <span>Complete Your Profile Now</span>
+            <ArrowRight className="w-4 h-4 sm:w-5.5 sm:h-5.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />
+          </a>
 
           <p className="mt-2.5 sm:mt-4 max-w-[330px] sm:max-w-[520px] text-[12px] sm:text-[15px] font-medium leading-snug sm:leading-relaxed text-[#2B2040]/90">
             Help us personalise your experience by sharing a few more details

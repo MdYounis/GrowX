@@ -3,7 +3,6 @@ import path from 'node:path';
 import express, { type Request } from 'express';
 import {
   RegistrationService,
-  isAllowedOutboundWebhookUrl,
   verifyRazorpayWebhookSignature,
 } from './server/registrationService';
 import { saveFamilyProfileSubmission } from './server/familyProfileService';
@@ -268,19 +267,11 @@ async function startServer() {
     // Development-only visual preview when explicitly requested via ?preview=1.
     // Strictly disabled in production (IS_PROD === true).
     if (!IS_PROD && req.query.preview === '1') {
-      const candidateFormUrl = (
-        process.env.GOOGLE_FORM_URL ||
-        process.env.VITE_GOOGLE_FORM_URL ||
-        ''
-      ).trim();
-      const safeGoogleFormUrl =
-        candidateFormUrl && isAllowedOutboundWebhookUrl(candidateFormUrl)
-          ? candidateFormUrl
-          : '';
       res.status(200).json({
         verified: true,
         registration_id: 'DEV-PREVIEW',
-        google_form_url: safeGoogleFormUrl,
+        profile_form_url:
+          '/family-profile?name=Aarav+Sharma&whatsapp=9876543210&email=aarav%40example.com&payment_id=DEV-PREVIEW',
       });
       return;
     }
@@ -291,15 +282,13 @@ async function startServer() {
     const result = registrationService.verifyThankYouAccess(rawToken, {
       thankYouTokenSecret:
         process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
-      googleFormUrl:
-        process.env.GOOGLE_FORM_URL || process.env.VITE_GOOGLE_FORM_URL,
     });
 
     res.status(result.statusCode).json({
       verified: result.verified,
       reason: result.reason,
       registration_id: result.registration_id,
-      google_form_url: result.google_form_url,
+      profile_form_url: result.profile_form_url,
     });
   });
 

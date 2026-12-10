@@ -165,12 +165,15 @@ test('Thank You access is strictly denied for missing, forged, expired, pending,
 
   const verified = service.verifyThankYouAccess(goodCallback.thank_you_token, {
     thankYouTokenSecret: tokenSecret,
-    googleFormUrl: 'https://docs.google.com/forms/d/e/example/viewform',
   });
   assert.equal(verified.verified, true);
   assert.equal(verified.registration_id, regId);
   assert.equal(verified.member_name, 'Sana Khan');
-  assert.equal(verified.google_form_url, 'https://docs.google.com/forms/d/e/example/viewform');
+  assert.ok(verified.profile_form_url?.startsWith('/family-profile?'));
+  assert.ok(verified.profile_form_url?.includes('name=Sana+Khan'));
+  assert.ok(verified.profile_form_url?.includes('whatsapp=9876543211'));
+  assert.ok(verified.profile_form_url?.includes('email=sana.thankyou%40example.com'));
+  assert.ok(verified.profile_form_url?.includes('payment_id=pay_987'));
 
   // Expired token is denied
   const expired = service.verifyThankYouAccess(
