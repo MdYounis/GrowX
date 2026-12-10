@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {
+  isAllowedOutboundWebhookUrl,
+  RegistrationService,
+  verifyRazorpayWebhookSignature,
+} from './registrationService';
+
+test('isAllowedOutboundWebhookUrl allows public HTTPS endpoints and blocks private/HTTP URLs', () => {
+  assert.equal(isAllowedOutboundWebhookUrl('https://hook.eu2.make.com/abc123xyz'), true);
+  assert.equal(isAllowedOutboundWebhookUrl('http://hook.eu2.make.com/abc123xyz'), false);
+  assert.equal(isAllowedOutboundWebhookUrl('https://127.0.0.1/hook'), false);
+  assert.equal(isAllowedOutboundWebhookUrl('https://localhost:8080/hook'), false);
+  assert.equal(isAllowedOutboundWebhookUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isAllowedOutboundWebhookUrl('https://192.168.1.10/hook'), false);
+});
+
+test('RegistrationService creates pending_payment record, prevents duplicates, and forwards to Make.com', async () => {
+  const service = new RegistrationService();
+  let makeCallCount = 0;
+  let capturedBody = '';
+
+  const mockFetch: typeof fetch = async (_url, init) => {
+    makeCallCount += 1;
+    capturedBody = String(init?.body || '');
+    return new Response('Accepted', { status: 200 });
+  };
+
+  const payload = {
+    full_name: 'Aakash Sharma',
+    email: 'aakash@example.com',
+    country_code: '+91',
+    whatsapp_number: '9876543210',
+    students_in_family: '2',
+    user_type: 'student',
+    marketing_consent: false,
+    idempotency_key: 'idem-001',
+  };
+
+  const first = await service.processRegistration(payload, {
+    makeWebhookUrl: 'https://hook.eu2.make.com/growx-test',
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(first.ok, true);
+  assert.equal(first.statusCode, 201);
+  assert.equal(first.duplicate, false);
+  assert.equal(first.record?.payment_status, 'pending_payment');
+  assert.equal(first.record?.membership_active, false);
+  assert.equal(first.record?.make_webhook_status, 'sent');
+  assert.equal(makeCallCount, 1);
+
+  const parsedSent = JSON.parse(capturedBody);
+  assert.equal(parsedSent.sheet_name, 'Students');
+  assert.equal(parsedSent.payment_status, 'pending_payment');
+  assert.equal(parsedSent.marketing_consent, false);
+
+  // Duplicate submission returns existing record without calling Make.com again
+  const duplicate = await service.processRegistration(payload, {
+    makeWebhookUrl: 'https://hook.eu2.make.com/growx-test',
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.duplicate, true);
+  assert.equal(duplicate.record?.registration_id, first.record?.registration_id);
+  assert.equal(makeCallCount, 1);
+});
+
+test('Razorpay webhook verification activates membership ONLY on valid verified payment confirmation', async () => {
+  const service = new RegistrationService();
+  const created = await service.processRegistration({
+    full_name: 'Faizan Mir',
+    email: 'faizan@example.com',
+    country_code: '+91',
+    whatsapp_number: '9988776655',
+    students_in_family: '3',
+    user_type: 'student',
+  });
+
+  const regId = created.record!.registration_id;
+  assert.equal(service.getRecord(regId)?.membership_active, false);
+
+  // Payment failure never activates membership
+  service.handleVerifiedRazorpayEvent({
+    event: 'payment.failed',
+    payload: { payment: { entity: { notes: { registration_id: regId } } } },
+  });
+  assert.equal(service.getRecord(regId)?.membership_active, false);
+  assert.equal(service.getRecord(regId)?.payment_status, 'payment_failed');
+
+  // Verify HMAC-SHA256 signature validation
+  const secret = 'test_razorpay_webhook_secret';
+  const rawBody = JSON.stringify({
+    event: 'subscription.activated',
+    payload: { subscription: { entity: { notes: { registration_id: regId } } } },
+  });
+  const validSig = crypto
+    .createHmac('sha256', secret)
+    .update(rawBody)
+    .digest('hex');
+
+  assert.equal(verifyRazorpayWebhookSignature(rawBody, validSig, secret), true);
+  assert.equal(verifyRazorpayWebhookSignature(rawBody, '0'.repeat(64), secret), false);
+  assert.equal(verifyRazorpayWebhookSignature(rawBody, undefined, secret), false);
+
+  // Verified activation activates membership
+  service.handleVerifiedRazorpayEvent(JSON.parse(rawBody));
+  assert.equal(service.getRecord(regId)?.membership_active, true);
+  assert.equal(service.getRecord(regId)?.payment_status, 'active');
+});
+
+test('Thank You access is strictly denied for missing, forged, expired, pending, or failed payments and granted only after verified payment', async () => {
+  const service = new RegistrationService();
+  const tokenSecret = 'test_thank_you_signing_secret';
+  const keySecret = 'test_razorpay_key_secret';
+
+  const created = await service.processRegistration({
+    full_name: 'Sana Khan',
+    email: 'sana.thankyou@example.com',
+    country_code: '+91',
+    whatsapp_number: '9876543211',
+    students_in_family: '1',
+    user_type: 'student',
+  });
+  const regId = created.record!.registration_id;
+
+  // Missing or forged tokens are always denied
+  assert.equal(service.verifyThankYouAccess(undefined, { thankYouTokenSecret: tokenSecret }).verified, false);
+  assert.equal(service.verifyThankYouAccess('forged.token', { thankYouTokenSecret: tokenSecret }).verified, false);
+
+  // Invalid Razorpay callback signature is rejected and never activates membership
+  const badCallback = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: regId,
+      razorpay_payment_id: 'pay_123',
+      razorpay_subscription_id: 'sub_123',
+      razorpay_signature: 'a'.repeat(64),
+    },
+    { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+  );
+  assert.equal(badCallback.ok, false);
+  assert.equal(badCallback.statusCode, 401);
+  assert.equal(service.getRecord(regId)?.membership_active, false);
+
+  // Valid Razorpay HMAC callback signature activates membership and issues signed /thank-you redirect token
+  const validCallbackSig = crypto
+    .createHmac('sha256', keySecret)
+    .update('pay_987|sub_987')
+    .digest('hex');
+
+  const goodCallback = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: regId,
+      razorpay_payment_id: 'pay_987',
+      razorpay_subscription_id: 'sub_987',
+      razorpay_signature: validCallbackSig,
+    },
+    { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+  );
+  assert.equal(goodCallback.ok, true);
+  assert.ok(goodCallback.thank_you_token);
+  assert.ok(goodCallback.redirect_url?.startsWith('/thank-you?token='));
+
+  const verified = service.verifyThankYouAccess(goodCallback.thank_you_token, {
+    thankYouTokenSecret: tokenSecret,
+    googleFormUrl: 'https://docs.google.com/forms/d/e/example/viewform',
+  });
+  assert.equal(verified.verified, true);
+  assert.equal(verified.registration_id, regId);
+  assert.equal(verified.member_name, 'Sana Khan');
+  assert.equal(verified.google_form_url, 'https://docs.google.com/forms/d/e/example/viewform');
+
+  // Expired token is denied
+  const expired = service.verifyThankYouAccess(
+    goodCallback.thank_you_token,
+    { thankYouTokenSecret: tokenSecret },
+    Date.now() + 25 * 60 * 60 * 1000,
+  );
+  assert.equal(expired.verified, false);
+  assert.equal(expired.reason, 'expired_token');
+
+  // If payment later fails/halts, Thank You access is revoked immediately
+  service.handleVerifiedRazorpayEvent({
+    event: 'payment.failed',
+    payload: { payment: { entity: { notes: { registration_id: regId } } } },
+  });
+  const afterFailure = service.verifyThankYouAccess(goodCallback.thank_you_token, {
+    thankYouTokenSecret: tokenSecret,
+  });
+  assert.equal(afterFailure.verified, false);
+  assert.equal(afterFailure.reason, 'payment_failed');
+});
+
+test('Razorpay Order flow works with Key ID + Secret only (no Plan ID required) and enforces order signature + binding', async () => {
+  const service = new RegistrationService();
+  const keySecret = 'test_order_key_secret';
+  const tokenSecret = 'test_order_token_secret';
+  let capturedOrderPayload = '';
+
+  const mockFetch: typeof fetch = async (url, init) => {
+    assert.equal(String(url), 'https://api.razorpay.com/v1/orders');
+    capturedOrderPayload = String(init?.body || '');
+    return new Response(JSON.stringify({ id: 'order_GrowX99' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const created = await service.processRegistration(
+    {
+      full_name: 'Rohan Verma',
+      email: 'rohan@example.com',
+      country_code: '+91',
+      whatsapp_number: '9876501234',
+      students_in_family: '1',
+      user_type: 'student',
+    },
+    {
+      razorpayKeyId: 'rzp_test_public_id',
+      razorpayKeySecret: keySecret,
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(created.ok, true);
+  assert.equal(created.record?.razorpay_configured, true);
+  assert.equal(created.record?.razorpay_checkout?.key_id, 'rzp_test_public_id');
+  assert.equal(created.record?.razorpay_checkout?.order_id, 'order_GrowX99');
+  assert.equal(created.record?.razorpay_checkout?.amount, 9900);
+  assert.equal(created.record?.razorpay_checkout?.currency, 'INR');
+
+  const parsedOrder = JSON.parse(capturedOrderPayload);
+  assert.equal(parsedOrder.amount, 9900);
+  assert.equal(parsedOrder.currency, 'INR');
+
+  const regId = created.record!.registration_id;
+
+  // Tampered order signature rejected
+  const badOrder = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: regId,
+      razorpay_order_id: 'order_GrowX99',
+      razorpay_payment_id: 'pay_order_1',
+      razorpay_signature: 'f'.repeat(64),
+    },
+    { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+  );
+  assert.equal(badOrder.ok, false);
+  assert.equal(badOrder.statusCode, 401);
+
+  // Valid order signature with mismatched registration_id rejected (403)
+  const validOrderSig = crypto
+    .createHmac('sha256', keySecret)
+    .update('order_GrowX99|pay_order_1')
+    .digest('hex');
+
+  const crossRegAttempt = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: 'GX-OTHER999',
+      razorpay_order_id: 'order_GrowX99',
+      razorpay_payment_id: 'pay_order_1',
+      razorpay_signature: validOrderSig,
+    },
+    { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+  );
+  assert.equal(crossRegAttempt.ok, false);
+  assert.equal(crossRegAttempt.statusCode, 403);
+
+  // Valid order signature with matching registration activates membership and authorizes /thank-you
+  const verifiedOrder = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: regId,
+      razorpay_order_id: 'order_GrowX99',
+      razorpay_payment_id: 'pay_order_1',
+      razorpay_signature: validOrderSig,
+    },
+    { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+  );
+  assert.equal(verifiedOrder.ok, true);
+  assert.ok(verifiedOrder.redirect_url?.startsWith('/thank-you?token='));
+  assert.equal(service.getRecord(regId)?.membership_active, true);
+  assert.equal(
+    service.verifyThankYouAccess(verifiedOrder.thank_you_token, {
+      thankYouTokenSecret: tokenSecret,
+    }).verified,
+    true,
+  );
+});

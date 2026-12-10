@@ -1,0 +1,6 @@
+{
+  "name": "GrowX by Wavorz Services",
+  "description": "Student Opportunity & Growth Platform in India — Find source-linked scholarships, internships, career opportunities, application guidance, and deadline reminders all in one place.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
