@@ -6,6 +6,8 @@ import {
   isAllowedOutboundWebhookUrl,
   verifyRazorpayWebhookSignature,
 } from './server/registrationService';
+import { saveFamilyProfileSubmission } from './server/familyProfileService';
+import type { NormalizedFamilySheetPayload } from './src/utils/familyProfileValidation';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -65,7 +67,7 @@ async function startServer() {
 
   app.use(
     express.json({
-      limit: '16kb',
+      limit: '64kb',
       verify: (req, _res, buf) => {
         (req as RawBodyRequest).rawBody = buf;
       },
@@ -118,6 +120,45 @@ async function startServer() {
     res.json({ status: 'ok', service: 'growx-landing' });
   });
 
+  app.post('/api/family-profile', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({
+        success: false,
+        message: 'Bahut zyada requests bheji gayi hain. Kripya 1 minute baad dobara try karein.',
+      });
+      return;
+    }
+
+    const body = req.body as Partial<NormalizedFamilySheetPayload> | undefined;
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      !body.families ||
+      !Array.isArray(body.studentProfiles) ||
+      body.studentProfiles.length === 0 ||
+      !body.consentRecords?.confirmSingleConsent
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Form data incomplete ya invalid hai. Kripya sabhi zaroori fields check karein.',
+      });
+      return;
+    }
+
+    try {
+      const outcome = await saveFamilyProfileSubmission(
+        body as NormalizedFamilySheetPayload,
+      );
+      res.status(200).json(outcome);
+    } catch {
+      res.status(502).json({
+        success: false,
+        message: 'Google Sheet se connect karte waqt problem aayi. Kripya thodi der baad try karein.',
+      });
+    }
+  });
+
   app.post('/api/registrations', async (req, res) => {
     const clientIp = req.ip || 'unknown';
     if (isRateLimited(clientIp)) {
@@ -139,6 +180,8 @@ async function startServer() {
     const result = await registrationService.processRegistration(req.body, {
       makeWebhookUrl: process.env.MAKE_WEBHOOK_URL,
       makeWebhookSecret: process.env.MAKE_WEBHOOK_SECRET,
+      popupGoogleSheetsUrl: process.env.POPUP_GOOGLE_SHEETS_WEBAPP_URL,
+      popupLeadsFilePath: path.join(ROOT_DIR, 'data', 'popup-registrations.json'),
       razorpayKeyId: process.env.RAZORPAY_KEY_ID,
       razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
       razorpayPlanId: process.env.RAZORPAY_PLAN_ID,

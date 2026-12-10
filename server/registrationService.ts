@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   buildSubmissionFingerprint,
   sanitizeSpreadsheetText,
@@ -18,6 +20,7 @@ export interface RegistrationRecord {
   updated_at: string;
   data: ValidatedRegistrationData;
   make_webhook_status: 'sent' | 'not_configured' | 'failed';
+  popup_sheet_status: 'sent' | 'not_configured' | 'failed';
   razorpay_key_id: string | null;
   razorpay_subscription_id: string | null;
   razorpay_order_id: string | null;
@@ -57,6 +60,7 @@ export interface RegistrationProcessResult {
     razorpay_configured: boolean;
     razorpay_checkout: RazorpayCheckoutPayload | null;
     make_webhook_status: 'sent' | 'not_configured' | 'failed';
+    popup_sheet_status: 'sent' | 'not_configured' | 'failed';
     recurring_disclosure: string;
   };
 }
@@ -247,6 +251,8 @@ export function verifySignedThankYouToken(
 export interface RegistrationStoreDeps {
   makeWebhookUrl?: string;
   makeWebhookSecret?: string;
+  popupGoogleSheetsUrl?: string;
+  popupLeadsFilePath?: string;
   razorpayKeyId?: string;
   razorpayKeySecret?: string;
   razorpayPlanId?: string;
@@ -322,6 +328,7 @@ export class RegistrationService {
       updated_at: nowIso,
       data: validated,
       make_webhook_status: 'not_configured',
+      popup_sheet_status: 'not_configured',
       razorpay_key_id: null,
       razorpay_subscription_id: null,
       razorpay_order_id: null,
@@ -342,34 +349,39 @@ export class RegistrationService {
 
     const fetchImpl = deps.fetchFn ?? fetch;
 
-    // 3. Forward structured registration to Make.com Webhook -> Google Sheets CRM (Students sheet)
+    const sheetPayload = {
+      registration_id: record.registration_id,
+      sheet_name: 'Popup Leads',
+      payment_status: record.payment_status,
+      membership_active: false,
+      full_name: sanitizeSpreadsheetText(validated.full_name, 100),
+      email: sanitizeSpreadsheetText(validated.email, 160),
+      country_code: validated.country_code,
+      whatsapp_number: validated.whatsapp_number,
+      whatsapp_e164: validated.whatsapp_e164,
+      students_in_family: validated.students_in_family,
+      user_type: validated.user_type,
+      marketing_consent: validated.marketing_consent,
+      marketing_consent_timestamp: validated.marketing_consent_timestamp || '',
+      submission_timestamp: validated.submission_timestamp,
+      landing_page_source: sanitizeSpreadsheetText(
+        validated.landing_page_source,
+        240,
+      ),
+      utm_source: validated.utm_params.utm_source,
+      utm_medium: validated.utm_params.utm_medium,
+      utm_campaign: validated.utm_params.utm_campaign,
+      utm_term: validated.utm_params.utm_term,
+      utm_content: validated.utm_params.utm_content,
+    };
+
+    // 3a. Forward structured registration to Make.com Webhook -> Google Sheets CRM (Students sheet)
     const makeUrl = deps.makeWebhookUrl?.trim();
     if (makeUrl && isAllowedOutboundWebhookUrl(makeUrl)) {
       try {
-        const sheetPayload = {
-          registration_id: record.registration_id,
+        const makePayload = {
+          ...sheetPayload,
           sheet_name: 'Students',
-          payment_status: record.payment_status,
-          membership_active: false,
-          full_name: sanitizeSpreadsheetText(validated.full_name, 100),
-          email: sanitizeSpreadsheetText(validated.email, 160),
-          country_code: validated.country_code,
-          whatsapp_number: validated.whatsapp_number,
-          whatsapp_e164: validated.whatsapp_e164,
-          students_in_family: validated.students_in_family,
-          user_type: validated.user_type,
-          marketing_consent: validated.marketing_consent,
-          marketing_consent_timestamp: validated.marketing_consent_timestamp || '',
-          submission_timestamp: validated.submission_timestamp,
-          landing_page_source: sanitizeSpreadsheetText(
-            validated.landing_page_source,
-            240,
-          ),
-          utm_source: validated.utm_params.utm_source,
-          utm_medium: validated.utm_params.utm_medium,
-          utm_campaign: validated.utm_params.utm_campaign,
-          utm_term: validated.utm_params.utm_term,
-          utm_content: validated.utm_params.utm_content,
         };
 
         const headers: Record<string, string> = {
@@ -383,13 +395,57 @@ export class RegistrationService {
         const response = await fetchImpl(makeUrl, {
           method: 'POST',
           headers,
-          body: JSON.stringify(sheetPayload),
+          body: JSON.stringify(makePayload),
           signal: AbortSignal.timeout(8000),
         });
 
         record.make_webhook_status = response.ok ? 'sent' : 'failed';
       } catch {
         record.make_webhook_status = 'failed';
+      }
+    }
+
+    // 3b. Forward Signup Popup lead directly to its own separate Google Sheet Web App (Popup Leads)
+    const popupSheetUrl = deps.popupGoogleSheetsUrl?.trim();
+    if (popupSheetUrl && isAllowedOutboundWebhookUrl(popupSheetUrl)) {
+      try {
+        const sheetRes = await fetchImpl(popupSheetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(sheetPayload),
+          redirect: 'follow',
+          signal: AbortSignal.timeout(8000),
+        });
+        record.popup_sheet_status = sheetRes.ok ? 'sent' : 'failed';
+      } catch {
+        record.popup_sheet_status = 'failed';
+      }
+    }
+
+    // 3c. Optional local JSON persistence backup when configured by server
+    if (deps.popupLeadsFilePath) {
+      try {
+        const dir = path.dirname(deps.popupLeadsFilePath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        let existing: unknown[] = [];
+        if (fs.existsSync(deps.popupLeadsFilePath)) {
+          const parsed = JSON.parse(fs.readFileSync(deps.popupLeadsFilePath, 'utf8'));
+          if (Array.isArray(parsed)) existing = parsed;
+        }
+        existing.push({
+          ...sheetPayload,
+          popup_sheet_status: record.popup_sheet_status,
+          saved_at: nowIso,
+        });
+        fs.writeFileSync(
+          deps.popupLeadsFilePath,
+          JSON.stringify(existing, null, 2),
+          'utf8',
+        );
+      } catch {
+        // Never fail a user registration due to local backup write issues
       }
     }
 
@@ -793,6 +849,7 @@ export class RegistrationService {
             }
           : null,
         make_webhook_status: record.make_webhook_status,
+        popup_sheet_status: record.popup_sheet_status,
         recurring_disclosure: RECURRING_DISCLOSURE,
       },
     };

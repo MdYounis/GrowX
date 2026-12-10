@@ -288,3 +288,39 @@ test('Razorpay Order flow works with Key ID + Secret only (no Plan ID required) 
     true,
   );
 });
+
+test('RegistrationService forwards Signup Popup leads to separate Popup Google Sheet Web App', async () => {
+  const service = new RegistrationService();
+  let capturedUrl = '';
+  let capturedBody = '';
+
+  const mockFetch: typeof fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedBody = String(init?.body || '');
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const result = await service.processRegistration(
+    {
+      full_name: 'Neha Verma',
+      email: 'neha@example.com',
+      country_code: '+91',
+      whatsapp_number: '9876512345',
+      students_in_family: '2',
+      user_type: 'parent',
+      marketing_consent: true,
+    },
+    {
+      popupGoogleSheetsUrl: 'https://script.google.com/macros/s/AKfycb_test_popup/exec',
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.record?.popup_sheet_status, 'sent');
+  assert.equal(capturedUrl, 'https://script.google.com/macros/s/AKfycb_test_popup/exec');
+  const parsed = JSON.parse(capturedBody);
+  assert.equal(parsed.sheet_name, 'Popup Leads');
+  assert.equal(parsed.whatsapp_number, '9876512345');
+  assert.equal(parsed.user_type, 'parent');
+});

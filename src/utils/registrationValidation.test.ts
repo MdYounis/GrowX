@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSubmissionFingerprint,
   extractUtmParams,
+  sanitizePhoneNumberInput,
   sanitizeSpreadsheetText,
   validateRegistrationInput,
 } from './registrationValidation';
@@ -71,6 +72,44 @@ test('validateRegistrationInput validates email format and Indian vs internation
   assert.equal(validUae.data?.whatsapp_e164, '+971501234567');
   assert.equal(validUae.data?.marketing_consent, false);
   assert.equal(validUae.data?.marketing_consent_timestamp, null);
+});
+
+test('validateRegistrationInput strictly rejects phone numbers exceeding 10 digits and numeric names', () => {
+  const elevenDigit = validateRegistrationInput({
+    full_name: 'Aarav Sharma',
+    email: 'aarav@example.com',
+    country_code: '+91',
+    whatsapp_number: '98765432101',
+    students_in_family: '1',
+    user_type: 'student',
+  });
+  assert.equal(elevenDigit.valid, false);
+  assert.ok(elevenDigit.errors.whatsapp_number);
+
+  const twelveDigitWithPrefix = validateRegistrationInput({
+    full_name: 'Aarav Sharma',
+    email: 'aarav@example.com',
+    country_code: '+91',
+    whatsapp_number: '919876543210',
+    students_in_family: '1',
+    user_type: 'student',
+  });
+  assert.equal(twelveDigitWithPrefix.valid, false);
+  assert.ok(twelveDigitWithPrefix.errors.whatsapp_number);
+
+  const numericName = validateRegistrationInput({
+    full_name: '123456',
+    email: 'aarav@example.com',
+    country_code: '+91',
+    whatsapp_number: '9876543210',
+    students_in_family: '1',
+    user_type: 'student',
+  });
+  assert.equal(numericName.valid, false);
+  assert.ok(numericName.errors.full_name);
+
+  assert.equal(sanitizePhoneNumberInput('98765-43210-999', '+91'), '9876543210');
+  assert.equal(sanitizePhoneNumberInput('50123456789', '+971'), '501234567');
 });
 
 test('sanitizeSpreadsheetText neutralizes leading formula characters', () => {

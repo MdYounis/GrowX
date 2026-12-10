@@ -102,6 +102,22 @@ export function normalizePhoneDigits(raw: string): string {
 }
 
 /**
+ * Returns the maximum allowed phone digits for a country code, strictly capped at 10.
+ */
+export function getMaxPhoneDigitsForCountry(countryCode: string): number {
+  const option = COUNTRY_CODE_OPTIONS.find((opt) => opt.code === countryCode.trim());
+  return Math.min(10, option?.maxDigits ?? 10);
+}
+
+/**
+ * Keeps digits only and strictly caps length at the country's maximum (never exceeding 10 digits).
+ */
+export function sanitizePhoneNumberInput(raw: string, countryCode = '+91'): string {
+  const maxDigits = getMaxPhoneDigitsForCountry(countryCode);
+  return normalizePhoneDigits(raw).slice(0, maxDigits);
+}
+
+/**
  * Neutralizes spreadsheet formula injection (leading =, +, -, @, tab, CR)
  * before sending free-text fields to Make.com / Google Sheets.
  */
@@ -141,10 +157,13 @@ export function validateRegistrationInput(
   const errors: RegistrationValidationErrors = {};
 
   const rawName = typeof input.full_name === 'string' ? input.full_name.trim() : '';
+  const letterCount = (rawName.match(/[A-Za-z\u0900-\u097F]/g) || []).length;
   if (!rawName) {
     errors.full_name = 'Please enter your full name.';
-  } else if (rawName.length < 2) {
-    errors.full_name = 'Name must be at least 2 characters.';
+  } else if (rawName.length < 2 || letterCount < 2) {
+    errors.full_name = 'Please enter a valid full name (at least 2 letters).';
+  } else if (/\d/.test(rawName)) {
+    errors.full_name = 'Full name should not contain numbers.';
   } else if (rawName.length > 100) {
     errors.full_name = 'Name must be under 100 characters.';
   }
@@ -169,28 +188,22 @@ export function validateRegistrationInput(
     typeof input.whatsapp_number === 'string' ? input.whatsapp_number.trim() : '';
   const digits = normalizePhoneDigits(rawWhatsapp);
   const countryOption = COUNTRY_CODE_OPTIONS.find((opt) => opt.code === rawCountryCode);
+  const maxAllowedDigits = getMaxPhoneDigitsForCountry(rawCountryCode);
 
   if (!digits) {
     errors.whatsapp_number = 'Please enter your WhatsApp number.';
+  } else if (digits.length > maxAllowedDigits) {
+    errors.whatsapp_number = `WhatsApp number cannot exceed ${maxAllowedDigits} digits.`;
   } else if (rawCountryCode === '+91') {
-    // Strip leading 0 or 91 if user accidentally pasted +91 / 0 prefix inside the number box
-    const normalizedIndian =
-      digits.length === 12 && digits.startsWith('91')
-        ? digits.slice(2)
-        : digits.length === 11 && digits.startsWith('0')
-          ? digits.slice(1)
-          : digits;
-
-    if (!/^[6-9]\d{9}$/.test(normalizedIndian)) {
+    if (!/^[6-9]\d{9}$/.test(digits)) {
       errors.whatsapp_number =
-        'Please enter a valid 10-digit Indian WhatsApp number.';
+        'Please enter a valid 10-digit Indian WhatsApp number (starting with 6–9).';
     }
   } else {
     const minDigits = countryOption?.minDigits ?? 7;
-    const maxDigits = countryOption?.maxDigits ?? 15;
-    if (digits.length < minDigits || digits.length > maxDigits) {
+    if (digits.length < minDigits || digits.length > maxAllowedDigits) {
       errors.whatsapp_number = `Please enter a valid WhatsApp number (${minDigits}${
-        minDigits === maxDigits ? '' : `–${maxDigits}`
+        minDigits === maxAllowedDigits ? '' : `–${maxAllowedDigits}`
       } digits).`;
     }
   }
@@ -216,14 +229,7 @@ export function validateRegistrationInput(
     return { valid: false, errors };
   }
 
-  const finalDigits =
-    rawCountryCode === '+91'
-      ? digits.length === 12 && digits.startsWith('91')
-        ? digits.slice(2)
-        : digits.length === 11 && digits.startsWith('0')
-          ? digits.slice(1)
-          : digits
-      : digits;
+  const finalDigits = digits;
 
   const nowIso = new Date().toISOString();
   const marketingConsent = input.marketing_consent === true;

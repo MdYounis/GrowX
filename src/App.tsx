@@ -18,6 +18,7 @@ import {
   PrivacyPolicyPage,
   TermsAndConditionsPage,
 } from './components/LegalPages';
+import { FamilyProfileFormPage } from './components/FamilyProfileFormPage';
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
@@ -119,6 +120,10 @@ export default function App() {
 
   if (pathname === '/thank-you') {
     return <ThankYouPage />;
+  }
+
+  if (pathname === '/family-profile' || pathname === '/profile-form') {
+    return <FamilyProfileFormPage />;
   }
 
   if (

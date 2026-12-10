@@ -38,6 +38,14 @@ export const SITE_CONFIG = {
   howItWorksVideoUrl: resolveSafeUrl(import.meta.env.VITE_HOW_IT_WORKS_VIDEO_URL),
   // Configurable Google Form URL for post-payment profile completion on /thank-you
   googleFormUrl: resolveSafeUrl(import.meta.env.VITE_GOOGLE_FORM_URL),
+  // Configurable Google Apps Script Web App URL for Family & Student Profile Form (Sheet 1)
+  googleSheetsWebAppUrl: resolveSafeUrl(
+    import.meta.env.VITE_GOOGLE_SHEETS_WEBAPP_URL,
+  ),
+  // Configurable Google Apps Script Web App URL for Signup Popup Form Leads (Sheet 2)
+  popupGoogleSheetsWebAppUrl: resolveSafeUrl(
+    import.meta.env.VITE_POPUP_GOOGLE_SHEETS_WEBAPP_URL,
+  ),
   // Active internal legal routes (only Privacy Policy and Terms and Conditions)
   legalUrls: {
     privacy: '/privacy-policy',

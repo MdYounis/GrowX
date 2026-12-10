@@ -19,6 +19,8 @@ import {
   COUNTRY_CODE_OPTIONS,
   STUDENTS_IN_FAMILY_OPTIONS,
   extractUtmParams,
+  getMaxPhoneDigitsForCountry,
+  sanitizePhoneNumberInput,
   validateRegistrationInput,
   type RegistrationFormDraft,
   type RegistrationValidationErrors,
@@ -151,8 +153,9 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
     document.body.style.top = `-${previousScrollY}px`;
     document.body.style.width = '100%';
 
-    // Move focus into the dialog cleanly on open
+    // Move focus into the dialog cleanly on open (without stealing focus if user already clicked an input)
     const focusTimer = window.setTimeout(() => {
+      if (dialogRef.current?.contains(document.activeElement)) return;
       if (submittedRecord) {
         closeBtnRef.current?.focus();
       } else {
@@ -207,13 +210,24 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
   if (!open) return null;
 
+  const maxPhoneDigits = getMaxPhoneDigitsForCountry(draft.country_code);
+
   const updateField = <K extends keyof RegistrationFormDraft>(
     field: K,
     value: RegistrationFormDraft[K],
   ) => {
     // Rotate idempotency key when user edits form details for a fresh attempt
     idempotencyKeyRef.current = createIdempotencyKey();
-    onDraftChange({ ...draft, [field]: value });
+    if (field === 'country_code') {
+      const nextCode = String(value);
+      onDraftChange({
+        ...draft,
+        country_code: nextCode,
+        whatsapp_number: sanitizePhoneNumberInput(draft.whatsapp_number, nextCode),
+      });
+    } else {
+      onDraftChange({ ...draft, [field]: value });
+    }
 
     if (field in errors) {
       setErrors((prev) => {
@@ -675,6 +689,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                       name="full_name"
                       type="text"
                       autoComplete="name"
+                      maxLength={100}
                       required
                       value={draft.full_name}
                       onChange={(e) => updateField('full_name', e.target.value)}
@@ -716,9 +731,12 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                       name="email"
                       type="email"
                       autoComplete="email"
+                      maxLength={160}
                       required
                       value={draft.email}
-                      onChange={(e) => updateField('email', e.target.value)}
+                      onChange={(e) =>
+                        updateField('email', e.target.value.replace(/\s+/g, ''))
+                      }
                       placeholder="Enter your email address"
                       aria-invalid={Boolean(errors.email)}
                       aria-describedby={errors.email ? 'growx-err-email' : undefined}
@@ -766,12 +784,18 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                       id="growx-reg-whatsapp"
                       name="whatsapp_number"
                       type="tel"
-                      inputMode="tel"
+                      inputMode="numeric"
                       autoComplete="tel-national"
+                      maxLength={maxPhoneDigits}
                       required
                       value={draft.whatsapp_number}
-                      onChange={(e) => updateField('whatsapp_number', e.target.value)}
-                      placeholder="Enter your WhatsApp number"
+                      onChange={(e) =>
+                        updateField(
+                          'whatsapp_number',
+                          sanitizePhoneNumberInput(e.target.value, draft.country_code),
+                        )
+                      }
+                      placeholder={`Enter ${maxPhoneDigits}-digit WhatsApp number`}
                       aria-invalid={Boolean(errors.whatsapp_number)}
                       aria-describedby={
                         errors.whatsapp_number ? 'growx-err-whatsapp' : undefined
