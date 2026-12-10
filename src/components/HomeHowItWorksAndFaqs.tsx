@@ -11,14 +11,14 @@ import {
   TrendingUp,
   UserRound,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 import {
   BOTTOM_TRUST_STRIP,
   FAQ_ITEMS,
   HOW_IT_WORKS_STEPS,
   type BottomTrustItem,
   type StepItem,
-} from '../data/landingContent';
+} from '../data/homepageTextAndFaqs';
 
 interface StepsFaqAndCtaProps {
   onJoinClick: () => void;

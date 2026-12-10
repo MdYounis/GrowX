@@ -1,4 +1,4 @@
-import { resolveSafeUrl } from '../utils/validation';
+import { resolveSafeUrl } from '../utils/safeLinkHelper';
 
 export type LegalPageKey = 'privacy' | 'terms';
 

@@ -14,7 +14,7 @@ import {
   FREE_PROGRAMMES,
   PAID_PROGRAMMES,
   type BenefitCardItem,
-} from '../data/landingContent';
+} from '../data/homepageTextAndFaqs';
 
 function renderBenefitIcon(id: BenefitCardItem['id']) {
   const iconClass = 'w-8 h-8 text-[#6D28D9]';

@@ -5,7 +5,7 @@ import {
   isAllowedOutboundWebhookUrl,
   RegistrationService,
   verifyRazorpayWebhookSignature,
-} from './registrationService';
+} from './popupFormAndRazorpayBackend';
 
 test('isAllowedOutboundWebhookUrl allows public HTTPS endpoints and blocks private/HTTP URLs', () => {
   assert.equal(isAllowedOutboundWebhookUrl('https://hook.eu2.make.com/abc123xyz'), true);

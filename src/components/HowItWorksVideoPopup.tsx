@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Info, PlayCircle, X } from 'lucide-react';
-import { HOW_IT_WORKS_STEPS } from '../data/landingContent';
+import { HOW_IT_WORKS_STEPS } from '../data/homepageTextAndFaqs';
 
 interface HowItWorksVideoModalProps {
   open: boolean;

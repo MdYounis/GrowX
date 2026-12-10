@@ -6,7 +6,7 @@ import {
   sanitizePhoneNumberInput,
   sanitizeSpreadsheetText,
   validateRegistrationInput,
-} from './registrationValidation';
+} from './popupFormValidation';
 
 test('validateRegistrationInput accepts a valid Indian student registration', () => {
   const result = validateRegistrationInput({

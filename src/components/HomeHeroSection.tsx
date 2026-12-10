@@ -11,9 +11,9 @@ import {
   Target,
   Users,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
-import { TOP_TRUST_STRIP, type TrustStripItem } from '../data/landingContent';
-import { WhatsAppOutlineIcon } from './GrowXIcons';
+import { SITE_CONFIG } from '../config/websiteSettings';
+import { TOP_TRUST_STRIP, type TrustStripItem } from '../data/homepageTextAndFaqs';
+import { WhatsAppOutlineIcon } from './BrandIcons';
 
 interface HeroSectionProps {
   onJoinClick: () => void;

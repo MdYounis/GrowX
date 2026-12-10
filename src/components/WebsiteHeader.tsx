@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Menu, X } from 'lucide-react';
-import { NAV_LINKS } from '../data/landingContent';
-import { GrowXLogo } from './GrowXIcons';
+import { NAV_LINKS } from '../data/homepageTextAndFaqs';
+import { GrowXLogo } from './BrandIcons';
 
 interface NavbarProps {
   currentPath: string;

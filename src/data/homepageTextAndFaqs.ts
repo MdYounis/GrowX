@@ -1,4 +1,4 @@
-import type { LegalPageKey } from '../config/siteConfig';
+import type { LegalPageKey } from '../config/websiteSettings';
 
 export interface NavItem {
   label: string;

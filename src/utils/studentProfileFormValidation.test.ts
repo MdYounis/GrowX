@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INDIAN_STATES_AND_UTS } from '../data/familyProfileOptions';
+import { INDIAN_STATES_AND_UTS } from '../data/studentProfileFormOptions';
 import {
   MOBILE_ERROR_MSG,
   applyQueryParamsToDraft,
@@ -14,7 +14,7 @@ import {
   validateAllSteps,
   validateStep,
   type FamilyProfileDraft,
-} from './familyProfileValidation';
+} from './studentProfileFormValidation';
 
 function buildValidCompleteDraft(): FamilyProfileDraft {
   const s1 = {

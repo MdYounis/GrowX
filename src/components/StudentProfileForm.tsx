@@ -18,7 +18,7 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 import {
   ALTERNATE_RELATION_OPTIONS,
   COMMUNICATION_MEDIUM_OPTIONS,
@@ -36,7 +36,7 @@ import {
   UPDATE_FREQUENCY_OPTIONS,
   UPDATE_TYPES_OPTIONS,
   YES_NO_OPTIONS,
-} from '../data/familyProfileOptions';
+} from '../data/studentProfileFormOptions';
 import {
   TOTAL_FORM_STEPS,
   applyQueryParamsToDraft,
@@ -49,12 +49,12 @@ import {
   type FamilyProfileDraft,
   type StudentProfileEntry,
   type ValidationErrorMap,
-} from '../utils/familyProfileValidation';
+} from '../utils/studentProfileFormValidation';
 import {
   AccentRaysIcon,
   CheckSpeechBubbleIcon,
   WhatsAppOutlineIcon,
-} from './GrowXIcons';
+} from './BrandIcons';
 import {
   CheckboxOptionGrid,
   FieldShell,
@@ -62,8 +62,8 @@ import {
   LavenderInput,
   LavenderSelect,
   RadioOptionGrid,
-} from './familyProfile/FormPrimitives';
-import { StudentCardStep } from './familyProfile/StudentCardStep';
+} from './student-profile-form/FormInputFields';
+import { StudentCardStep } from './student-profile-form/StudentDetailsSection';
 
 const DRAFT_STORAGE_KEY = 'growx_family_profile_draft_v2';
 const STEP_STORAGE_KEY = 'growx_family_profile_step_v2';

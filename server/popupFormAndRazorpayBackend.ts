@@ -8,7 +8,7 @@ import {
   type RegistrationSubmissionInput,
   type RegistrationValidationErrors,
   type ValidatedRegistrationData,
-} from '../src/utils/registrationValidation';
+} from '../src/utils/popupFormValidation';
 
 export type PaymentStatus = 'pending_payment' | 'active' | 'payment_failed';
 

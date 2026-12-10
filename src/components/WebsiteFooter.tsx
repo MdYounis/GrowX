@@ -1,6 +1,6 @@
 import React from 'react';
-import { LEGAL_LINKS, NAV_LINKS } from '../data/landingContent';
-import { GrowXLogo } from './GrowXIcons';
+import { LEGAL_LINKS, NAV_LINKS } from '../data/homepageTextAndFaqs';
+import { GrowXLogo } from './BrandIcons';
 
 interface FooterProps {
   currentPath: string;

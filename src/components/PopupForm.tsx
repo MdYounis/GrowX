@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 import {
   COUNTRY_CODE_OPTIONS,
   STUDENTS_IN_FAMILY_OPTIONS,
@@ -25,13 +25,13 @@ import {
   type RegistrationFormDraft,
   type RegistrationValidationErrors,
   type UserType,
-} from '../utils/registrationValidation';
-import { isSafeHttpUrl } from '../utils/validation';
+} from '../utils/popupFormValidation';
+import { isSafeHttpUrl } from '../utils/safeLinkHelper';
 import {
   AccentRaysIcon,
   CheckSpeechBubbleIcon,
   WhatsAppOutlineIcon,
-} from './GrowXIcons';
+} from './BrandIcons';
 
 interface RazorpayCheckoutConfig {
   key_id: string;

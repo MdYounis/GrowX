@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { SITE_CONFIG } from './config/siteConfig';
+import { SITE_CONFIG } from './config/websiteSettings';
 import {
   INITIAL_REGISTRATION_DRAFT,
   type RegistrationFormDraft,
-} from './utils/registrationValidation';
-import { Navbar } from './components/Navbar';
-import { HeroSection } from './components/HeroSection';
-import { BenefitsAndProgrammes } from './components/BenefitsAndProgrammes';
-import { ReviewsAndMembership } from './components/ReviewsAndMembership';
-import { StepsFaqAndCta } from './components/StepsFaqAndCta';
-import { Footer } from './components/Footer';
-import { HowItWorksVideoModal } from './components/Modals';
-import { RegistrationPopup } from './components/RegistrationPopup';
-import { ThankYouPage } from './components/ThankYouPage';
+} from './utils/popupFormValidation';
+import { Navbar } from './components/WebsiteHeader';
+import { HeroSection } from './components/HomeHeroSection';
+import { BenefitsAndProgrammes } from './components/HomeBenefitsAndProgrammes';
+import { ReviewsAndMembership } from './components/HomeReviewsAndPricing';
+import { StepsFaqAndCta } from './components/HomeHowItWorksAndFaqs';
+import { Footer } from './components/WebsiteFooter';
+import { HowItWorksVideoModal } from './components/HowItWorksVideoPopup';
+import { RegistrationPopup } from './components/PopupForm';
+import { ThankYouPage } from './components/PaymentThankYouPage';
 import {
   PrivacyPolicyPage,
   TermsAndConditionsPage,
-} from './components/LegalPages';
-import { FamilyProfileFormPage } from './components/FamilyProfileFormPage';
+} from './components/PrivacyAndTermsPages';
+import { FamilyProfileFormPage } from './components/StudentProfileForm';
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';

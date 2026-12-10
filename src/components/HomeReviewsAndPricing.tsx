@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { Calendar, CheckCircle2, Info, Star, UserRound } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 import {
   MEMBERSHIP_BENEFITS,
   MEMBERSHIP_BILLING_DISCLOSURE,
   STUDENT_REVIEWS,
-} from '../data/landingContent';
-import { MembershipCrownIcon } from './GrowXIcons';
+} from '../data/homepageTextAndFaqs';
+import { MembershipCrownIcon } from './BrandIcons';
 
 interface ReviewsAndMembershipProps {
   onJoinClick: () => void;

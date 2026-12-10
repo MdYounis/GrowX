@@ -24,13 +24,13 @@ import {
   STUDENT_SKILL_LEVEL_OPTIONS,
   STUDENT_SKILLS_OPTIONS,
   STUDENT_WEEKLY_TIME_OPTIONS,
-} from '../../data/familyProfileOptions';
+} from '../../data/studentProfileFormOptions';
 import {
   isClass11Or12,
   sanitizeTenDigitMobileInput,
   type StudentProfileEntry,
   type ValidationErrorMap,
-} from '../../utils/familyProfileValidation';
+} from '../../utils/studentProfileFormValidation';
 import {
   CheckboxOptionGrid,
   FieldShell,
@@ -38,7 +38,7 @@ import {
   LavenderInput,
   LavenderSelect,
   RadioOptionGrid,
-} from './FormPrimitives';
+} from './FormInputFields';
 
 interface StudentCardStepProps {
   students: StudentProfileEntry[];

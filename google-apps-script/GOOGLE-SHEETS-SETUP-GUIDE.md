@@ -2,8 +2,8 @@
 
 Both GrowX forms save to **two completely separate Google Sheets** so your Signup Popup leads and Detailed Family Profiles never mix:
 
-1. **Google Sheet #1 — GrowX Family & Student Profiles (`/family-profile`)**
-   - Script file: `google-apps-script/Code.gs`
+1. **Google Sheet #1 — GrowX Student Profile Form (`/family-profile`)**
+   - Script file: `google-apps-script/student-profile-form-google-sheet.gs`
    - Env variable: `GOOGLE_SHEETS_WEBAPP_URL` (and `VITE_GOOGLE_SHEETS_WEBAPP_URL` for static hosting)
    - Creates **7 clean tabs** linked by `Family ID` (`GRX-FAM-0001`), `Payment ID`, and `Timestamp`:
      1. `Families`
@@ -14,8 +14,8 @@ Both GrowX forms save to **two completely separate Google Sheets** so your Signu
      6. `Communication Preferences`
      7. `Consent Records`
 
-2. **Google Sheet #2 — GrowX Signup Popup Leads (`Join GrowX` Popup)**
-   - Script file: `google-apps-script/PopupLeads.gs`
+2. **Google Sheet #2 — GrowX Popup Form Leads (`Join GrowX` Popup)**
+   - Script file: `google-apps-script/popup-form-google-sheet.gs`
    - Env variable: `POPUP_GOOGLE_SHEETS_WEBAPP_URL`
    - Creates the **`Popup Leads`** tab with `Lead #` (`GRX-LEAD-0001`), `Registration ID`, `Full Name`, `Email`, `WhatsApp Number (10-digit max)`, `Students in Family`, `User Type`, `Payment Status`, `Marketing Consent`, and UTM tracking columns.
 
@@ -23,10 +23,10 @@ Both GrowX forms save to **two completely separate Google Sheets** so your Signu
 
 ## Step-by-Step Setup (Repeat for Each Sheet)
 
-### Sheet #1: Family & Student Profile Form
-1. Go to [sheets.new](https://sheets.new) and rename it **GrowX Family & Student Profiles**.
+### Sheet #1: Student Profile Form
+1. Go to [sheets.new](https://sheets.new) and rename it **GrowX Student Profiles**.
 2. Click **Extensions → Apps Script**.
-3. Delete any default code and paste the full contents of `google-apps-script/Code.gs`.
+3. Delete any default code and paste the full contents of `google-apps-script/student-profile-form-google-sheet.gs`.
 4. Click **Save**, select `setupGrowXFamilySheets` from the function dropdown, and click **Run** once (authorize permissions when prompted).
 5. Click **Deploy → New deployment → Web app**:
    - **Execute as:** `Me`
@@ -37,10 +37,10 @@ Both GrowX forms save to **two completely separate Google Sheets** so your Signu
    VITE_GOOGLE_SHEETS_WEBAPP_URL="https://script.google.com/macros/s/.../exec"
    ```
 
-### Sheet #2: Signup Popup Form Leads
-1. Go to [sheets.new](https://sheets.new) and create a **second** Google Sheet named **GrowX Signup Popup Leads**.
+### Sheet #2: Popup Form Leads
+1. Go to [sheets.new](https://sheets.new) and create a **second** Google Sheet named **GrowX Popup Form Leads**.
 2. Click **Extensions → Apps Script**.
-3. Delete any default code and paste the full contents of `google-apps-script/PopupLeads.gs`.
+3. Delete any default code and paste the full contents of `google-apps-script/popup-form-google-sheet.gs`.
 4. Click **Save**, select `setupGrowXPopupSheet` from the function dropdown, and click **Run** once.
 5. Click **Deploy → New deployment → Web app**:
    - **Execute as:** `Me`

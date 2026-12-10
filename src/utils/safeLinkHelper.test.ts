@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSafeHttpUrl, resolveSafeUrl } from './validation';
+import { isSafeHttpUrl, resolveSafeUrl } from './safeLinkHelper';
 
 test('isSafeHttpUrl accepts valid http and https URLs', () => {
   assert.equal(isSafeHttpUrl('https://rzp.io/l/growx-membership'), true);

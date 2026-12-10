@@ -1,5 +1,5 @@
 import React from 'react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 
 interface IconProps {
   className?: string;

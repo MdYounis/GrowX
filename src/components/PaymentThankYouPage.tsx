@@ -9,7 +9,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../config/siteConfig';
+import { SITE_CONFIG } from '../config/websiteSettings';
 
 interface ThankYouBenefitItem {
   id: 'alerts' | 'resources' | 'giveaways' | 'reminders';

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { NormalizedFamilySheetPayload } from '../src/utils/familyProfileValidation';
+import type { NormalizedFamilySheetPayload } from '../src/utils/studentProfileFormValidation';
 
 interface StoredFamilyProfile {
   familyId: string;
