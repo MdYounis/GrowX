@@ -4,11 +4,18 @@ import { NAV_LINKS } from '../data/landingContent';
 import { GrowXLogo } from './GrowXIcons';
 
 interface NavbarProps {
+  currentPath: string;
+  onNavigate: (to: string) => void;
   onJoinClick: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onJoinClick }) => {
+export const Navbar: React.FC<NavbarProps> = ({
+  currentPath,
+  onNavigate,
+  onJoinClick,
+}) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isHome = currentPath === '/';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -20,14 +27,26 @@ export const Navbar: React.FC<NavbarProps> = ({ onJoinClick }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const handleLinkClick = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    to: string,
+  ) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    setMobileOpen(false);
+    onNavigate(to);
+  };
+
   return (
     <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-[#EDE9FE] shadow-[0_4px_20px_-10px_rgba(109,40,217,0.14)]">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 sm:h-[72px] items-center justify-between gap-2.5 lg:gap-8">
           {/* Left: Original transparent GrowX logo */}
           <a
-            href="#top"
-            onClick={() => setMobileOpen(false)}
+            href={isHome ? '#top' : '/'}
+            onClick={(e) => handleLinkClick(e, isHome ? '/#top' : '/')}
             className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
             aria-label="GrowX by Wavorz Services — Back to top"
           >
@@ -42,7 +61,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onJoinClick }) => {
             {NAV_LINKS.map((item) => (
               <a
                 key={item.href}
-                href={item.href}
+                href={isHome ? item.href : `/${item.href}`}
+                onClick={(e) => handleLinkClick(e, `/${item.href}`)}
                 className="text-sm lg:text-[15px] font-medium text-[#30145C] hover:text-[#6D28D9] transition-colors whitespace-nowrap shrink-0 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
               >
                 {item.label}
@@ -92,8 +112,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onJoinClick }) => {
             {NAV_LINKS.map((item) => (
               <a
                 key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
+                href={isHome ? item.href : `/${item.href}`}
+                onClick={(e) => handleLinkClick(e, `/${item.href}`)}
                 className="flex items-center min-h-[44px] px-3 rounded-xl text-base font-medium text-[#30145C] hover:bg-[#F8F5FF] hover:text-[#6D28D9] transition-colors"
               >
                 {item.label}

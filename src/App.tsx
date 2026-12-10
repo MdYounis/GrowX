@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { SITE_CONFIG } from './config/siteConfig';
-import { LEGAL_LINKS, type LegalLinkItem } from './data/landingContent';
 import {
   INITIAL_REGISTRATION_DRAFT,
   type RegistrationFormDraft,
@@ -12,19 +11,69 @@ import { BenefitsAndProgrammes } from './components/BenefitsAndProgrammes';
 import { ReviewsAndMembership } from './components/ReviewsAndMembership';
 import { StepsFaqAndCta } from './components/StepsFaqAndCta';
 import { Footer } from './components/Footer';
-import { HowItWorksVideoModal, LegalConfigModal } from './components/Modals';
+import { HowItWorksVideoModal } from './components/Modals';
 import { RegistrationPopup } from './components/RegistrationPopup';
 import { ThankYouPage } from './components/ThankYouPage';
+import {
+  PrivacyPolicyPage,
+  TermsAndConditionsPage,
+} from './components/LegalPages';
+
+function normalizePath(pathname: string): string {
+  return pathname.replace(/\/+$/, '') || '/';
+}
+
+const HOME_TITLE = 'GrowX by Wavorz Services – Student Opportunity Platform';
 
 export default function App() {
-  const normalizedPath =
+  const [locationState, setLocationState] = useState<{
+    pathname: string;
+    hash: string;
+  }>(() =>
     typeof window !== 'undefined'
-      ? window.location.pathname.replace(/\/+$/, '') || '/'
-      : '/';
+      ? {
+          pathname: normalizePath(window.location.pathname),
+          hash: window.location.hash || '',
+        }
+      : { pathname: '/', hash: '' },
+  );
 
-  // Keep canonical link and Open Graph URL synced to the active custom domain
+  // Sync browser back/forward buttons cleanly
   useEffect(() => {
-    const canonicalHref = `${window.location.origin}${normalizedPath === '/' ? '/' : normalizedPath}`;
+    const onPopState = () => {
+      setLocationState({
+        pathname: normalizePath(window.location.pathname),
+        hash: window.location.hash || '',
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Scroll smoothly to hash anchor (e.g., #refund-cancellation, #benefits) or immediately to top on route change
+  useEffect(() => {
+    if (locationState.hash) {
+      const targetId = locationState.hash.replace(/^#/, '');
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(targetId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [locationState.pathname, locationState.hash]);
+
+  // Keep canonical link, Open Graph URL, and home document title synced to active route
+  useEffect(() => {
+    const { pathname } = locationState;
+    const canonicalHref = `${window.location.origin}${pathname === '/' ? '/' : pathname}`;
+
+    if (pathname === '/') {
+      document.title = HOME_TITLE;
+    }
 
     let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonical) {
@@ -41,20 +90,49 @@ export default function App() {
       document.head.appendChild(ogUrl);
     }
     ogUrl.content = canonicalHref;
-  }, [normalizedPath]);
+  }, [locationState.pathname]);
 
-  if (normalizedPath === '/thank-you') {
+  const navigate = useCallback((to: string) => {
+    const url = new URL(to, window.location.origin);
+    const nextPathname = normalizePath(url.pathname);
+    const nextHash = url.hash || '';
+    const nextFull = `${nextPathname}${nextHash}`;
+
+    if (
+      nextPathname === normalizePath(window.location.pathname) &&
+      nextHash === (window.location.hash || '')
+    ) {
+      if (nextHash) {
+        const el = document.getElementById(nextHash.replace(/^#/, ''));
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+
+    window.history.pushState({}, '', nextFull);
+    setLocationState({ pathname: nextPathname, hash: nextHash });
+  }, []);
+
+  const { pathname } = locationState;
+
+  if (pathname === '/thank-you') {
     return <ThankYouPage />;
   }
 
-  if (normalizedPath !== '/') {
-    return <NotFoundPage />;
+  if (
+    pathname !== '/' &&
+    pathname !== '/privacy-policy' &&
+    pathname !== '/terms-and-conditions'
+  ) {
+    return <NotFoundPage onNavigate={navigate} />;
   }
 
-  return <GrowXLandingPage />;
+  return <GrowXShell currentPath={pathname} onNavigate={navigate} />;
 }
 
-function NotFoundPage() {
+function NotFoundPage({ onNavigate }: { onNavigate: (to: string) => void }) {
   useEffect(() => {
     document.title = 'Page Not Found — GrowX by Wavorz Services';
     const robotsMeta = document.createElement('meta');
@@ -90,6 +168,11 @@ function NotFoundPage() {
         </p>
         <a
           href="/"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onNavigate('/');
+          }}
           className="growx-gradient-btn mt-7 inline-flex items-center justify-center gap-2 rounded-full px-8 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)]"
         >
           <span>Return to GrowX Home</span>
@@ -100,13 +183,16 @@ function NotFoundPage() {
   );
 }
 
-function GrowXLandingPage() {
+interface GrowXShellProps {
+  currentPath: string;
+  onNavigate: (to: string) => void;
+}
+
+function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [registrationDraft, setRegistrationDraft] =
     useState<RegistrationFormDraft>(INITIAL_REGISTRATION_DRAFT);
   const [videoOpen, setVideoOpen] = useState(false);
-  const [unconfiguredLegal, setUnconfiguredLegal] =
-    useState<LegalLinkItem | null>(null);
   const triggerElementRef = useRef<HTMLElement | null>(null);
 
   const handleJoinClick = useCallback(() => {
@@ -135,11 +221,9 @@ function GrowXLandingPage() {
   }, []);
 
   const handlePrivacyPolicyClick = useCallback(() => {
-    const privacyItem = LEGAL_LINKS.find((item) => item.key === 'privacy');
-    if (privacyItem) {
-      setUnconfiguredLegal(privacyItem);
-    }
-  }, []);
+    setRegistrationOpen(false);
+    onNavigate('/privacy-policy');
+  }, [onNavigate]);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F5FF] text-[#2B2040]">
@@ -150,28 +234,40 @@ function GrowXLandingPage() {
         Skip to main content
       </a>
 
-      {/* SECTION 01: Header */}
-      <Navbar onJoinClick={handleJoinClick} />
+      {/* SECTION 01: Shared Header */}
+      <Navbar
+        currentPath={currentPath}
+        onNavigate={onNavigate}
+        onJoinClick={handleJoinClick}
+      />
 
       <main id="main-content" className="flex-1">
-        {/* SECTIONS 02 & 03: Hero + Top Trust Strip */}
-        <HeroSection
-          onJoinClick={handleJoinClick}
-          onWatchVideoClick={handleWatchVideoClick}
-        />
+        {currentPath === '/privacy-policy' ? (
+          <PrivacyPolicyPage onNavigate={onNavigate} />
+        ) : currentPath === '/terms-and-conditions' ? (
+          <TermsAndConditionsPage onNavigate={onNavigate} />
+        ) : (
+          <>
+            {/* SECTIONS 02 & 03: Hero + Top Trust Strip */}
+            <HeroSection
+              onJoinClick={handleJoinClick}
+              onWatchVideoClick={handleWatchVideoClick}
+            />
 
-        {/* SECTIONS 04 & 05: Everything You Get (6 cards) + Free & Paid Programmes */}
-        <BenefitsAndProgrammes />
+            {/* SECTIONS 04 & 05: Everything You Get (6 cards) + Free & Paid Programmes */}
+            <BenefitsAndProgrammes />
 
-        {/* SECTIONS 06 & 07: Student Reviews + Chocolate Membership Highlight */}
-        <ReviewsAndMembership onJoinClick={handleJoinClick} />
+            {/* SECTIONS 06 & 07: Student Reviews + Chocolate Membership Highlight */}
+            <ReviewsAndMembership onJoinClick={handleJoinClick} />
 
-        {/* SECTIONS 08, 09, 10 & 11: How GrowX Works + 5 FAQs + Bottom Trust Strip + Final CTA */}
-        <StepsFaqAndCta onJoinClick={handleJoinClick} />
+            {/* SECTIONS 08, 09, 10 & 11: How GrowX Works + 5 FAQs + Bottom Trust Strip + Final CTA */}
+            <StepsFaqAndCta onJoinClick={handleJoinClick} />
+          </>
+        )}
       </main>
 
-      {/* SECTION 12: Compact Deep-Purple Footer */}
-      <Footer onUnconfiguredLegalClick={(item) => setUnconfiguredLegal(item)} />
+      {/* SECTION 12: Shared Deep-Purple Footer with ONLY 2 Legal Links */}
+      <Footer currentPath={currentPath} onNavigate={onNavigate} />
 
       {/* Reusable Registration Popup connected to every Join GrowX membership CTA */}
       <RegistrationPopup
@@ -186,11 +282,6 @@ function GrowXLandingPage() {
       <HowItWorksVideoModal
         open={videoOpen}
         onClose={() => setVideoOpen(false)}
-      />
-
-      <LegalConfigModal
-        item={unconfiguredLegal}
-        onClose={() => setUnconfiguredLegal(null)}
       />
     </div>
   );

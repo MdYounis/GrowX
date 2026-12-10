@@ -53,7 +53,7 @@ export interface FaqItem {
 export interface LegalLinkItem {
   key: LegalPageKey;
   label: string;
-  envVar: string;
+  href: string;
 }
 
 export const NAV_LINKS: NavItem[] = [
@@ -233,21 +233,11 @@ export const LEGAL_LINKS: LegalLinkItem[] = [
   {
     key: 'privacy',
     label: 'Privacy Policy',
-    envVar: 'VITE_PRIVACY_POLICY_URL',
+    href: '/privacy-policy',
   },
   {
     key: 'terms',
-    label: 'Terms & Conditions',
-    envVar: 'VITE_TERMS_URL',
-  },
-  {
-    key: 'refund',
-    label: 'Refund Policy',
-    envVar: 'VITE_REFUND_POLICY_URL',
-  },
-  {
-    key: 'cancellation',
-    label: 'Cancellation Policy',
-    envVar: 'VITE_CANCELLATION_POLICY_URL',
+    label: 'Terms and Conditions',
+    href: '/terms-and-conditions',
   },
 ];

@@ -964,24 +964,17 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                   <p className="text-[11px] leading-snug text-[#2B2040]/70">
                     ₹99/month recurring membership — auto-renewal begins only after
                     you authorise the Razorpay mandate. Read our{' '}
-                    {privacyUrl ? (
-                      <a
-                        href={privacyUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-[#6D28D9] underline underline-offset-2 hover:text-[#30145C]"
-                      >
-                        Privacy Policy
-                      </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={onPrivacyPolicyClick}
-                        className="font-semibold text-[#6D28D9] underline underline-offset-2 hover:text-[#30145C] cursor-pointer"
-                      >
-                        Privacy Policy
-                      </button>
-                    )}
+                    <a
+                      href={privacyUrl || '/privacy-policy'}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        onPrivacyPolicyClick();
+                      }}
+                      className="font-semibold text-[#6D28D9] underline underline-offset-2 hover:text-[#30145C]"
+                    >
+                      Privacy Policy
+                    </a>
                     .
                   </p>
                 </div>

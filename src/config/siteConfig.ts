@@ -1,11 +1,11 @@
 import { resolveSafeUrl } from '../utils/validation';
 
-export type LegalPageKey = 'privacy' | 'terms' | 'refund' | 'cancellation';
+export type LegalPageKey = 'privacy' | 'terms';
 
 /**
  * Central configuration for GrowX by Wavorz Services.
  * Update the VITE_* environment variables (or replace the fallback strings below)
- * when your checkout link, 1-minute explainer video, and official legal pages are live.
+ * when your checkout link and 1-minute explainer video are live.
  */
 export const SITE_CONFIG = {
   brandName: 'GrowX',
@@ -38,12 +38,10 @@ export const SITE_CONFIG = {
   howItWorksVideoUrl: resolveSafeUrl(import.meta.env.VITE_HOW_IT_WORKS_VIDEO_URL),
   // Configurable Google Form URL for post-payment profile completion on /thank-you
   googleFormUrl: resolveSafeUrl(import.meta.env.VITE_GOOGLE_FORM_URL),
-  // Configurable legal page URLs (never fabricate legal pages when unlinked)
+  // Active internal legal routes (only Privacy Policy and Terms and Conditions)
   legalUrls: {
-    privacy: resolveSafeUrl(import.meta.env.VITE_PRIVACY_POLICY_URL),
-    terms: resolveSafeUrl(import.meta.env.VITE_TERMS_URL),
-    refund: resolveSafeUrl(import.meta.env.VITE_REFUND_POLICY_URL),
-    cancellation: resolveSafeUrl(import.meta.env.VITE_CANCELLATION_POLICY_URL),
+    privacy: '/privacy-policy',
+    terms: '/terms-and-conditions',
   } as Record<LegalPageKey, string>,
 } as const;
 

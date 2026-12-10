@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Info, PlayCircle, X } from 'lucide-react';
-import { HOW_IT_WORKS_STEPS, type LegalLinkItem } from '../data/landingContent';
+import { HOW_IT_WORKS_STEPS } from '../data/landingContent';
 
 interface HowItWorksVideoModalProps {
   open: boolean;
@@ -85,81 +85,6 @@ export const HowItWorksVideoModal: React.FC<HowItWorksVideoModalProps> = ({
               </code>{' '}
               to link this button directly to your hosted 1-minute video.
             </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-interface LegalConfigModalProps {
-  item: LegalLinkItem | null;
-  onClose: () => void;
-}
-
-/**
- * Transparent configuration notice for unlinked legal pages.
- * Never fabricates legal policies or claims a legal page exists before it is created.
- */
-export const LegalConfigModal: React.FC<LegalConfigModalProps> = ({
-  item,
-  onClose,
-}) => {
-  useEffect(() => {
-    if (!item) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [item, onClose]);
-
-  if (!item) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#30145C]/60 backdrop-blur-xs p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="legal-notice-title"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-3xl bg-white border border-[#EDE9FE] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-6 py-4 border-b border-[#EDE9FE] bg-[#F8F5FF] flex items-center justify-between gap-4">
-          <h2 id="legal-notice-title" className="text-lg font-bold text-[#30145C]">
-            {item.label}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={`Close ${item.label} notice`}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#EDE9FE] text-[#6D28D9] hover:bg-[#DDD6FE] transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="p-6 space-y-4">
-          <p className="text-sm leading-relaxed text-[#2B2040]/90">
-            The official <strong>{item.label}</strong> page URL has not been
-            configured yet. Once your legal page is published, set{' '}
-            <code className="rounded bg-[#F8F5FF] border border-[#EDE9FE] px-1.5 py-0.5 font-mono text-xs text-[#6D28D9]">
-              {item.envVar}
-            </code>{' '}
-            so this footer link directs visitors straight to it.
-          </p>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-full bg-[#6D28D9] px-5 py-2 text-sm font-semibold text-white hover:bg-[#8B5CF6] transition-colors cursor-pointer"
-            >
-              Close
-            </button>
           </div>
         </div>
       </div>
