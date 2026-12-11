@@ -9,6 +9,7 @@ import {
   type RegistrationValidationErrors,
   type ValidatedRegistrationData,
 } from '../src/utils/popupFormValidation';
+import type { WelcomeMemberDetails } from './welcomeNotificationService';
 
 export type PaymentStatus = 'pending_payment' | 'active' | 'payment_failed';
 
@@ -27,6 +28,7 @@ export interface RegistrationRecord {
   razorpay_payment_id: string | null;
   checkout_url: string | null;
   thank_you_token: string | null;
+  welcome_notification_sent: boolean;
 }
 
 export interface RazorpayCheckoutPayload {
@@ -283,9 +285,37 @@ export class RegistrationService {
   >();
   private readonly subscriptionToRegId = new Map<string, string>();
   private readonly orderToRegId = new Map<string, string>();
+  private readonly welcomeDispatchedKeys = new Set<string>();
 
   getRecord(registrationId: string): RegistrationRecord | undefined {
     return this.recordsById.get(registrationId);
+  }
+
+  /**
+   * Atomically claims a one-time welcome notification dispatch for a verified paid member
+   * so simultaneous checkout callbacks and Razorpay webhooks never send duplicate messages.
+   */
+  claimWelcomeDispatch(member: WelcomeMemberDetails): boolean {
+    const key = (
+      member.registration_id?.trim() ||
+      member.payment_id?.trim() ||
+      member.email?.trim().toLowerCase() ||
+      ''
+    );
+    if (!key) return false;
+    if (this.welcomeDispatchedKeys.has(key)) return false;
+
+    const record = this.recordsById.get(member.registration_id);
+    if (record?.welcome_notification_sent) {
+      this.welcomeDispatchedKeys.add(key);
+      return false;
+    }
+
+    this.welcomeDispatchedKeys.add(key);
+    if (record) {
+      record.welcome_notification_sent = true;
+    }
+    return true;
   }
 
   async processRegistration(
@@ -348,6 +378,7 @@ export class RegistrationService {
       razorpay_payment_id: null,
       checkout_url: null,
       thank_you_token: null,
+      welcome_notification_sent: false,
     };
 
     // Save pending registration BEFORE external calls so duplicate clicks are immediately guarded
@@ -568,13 +599,25 @@ export class RegistrationService {
         subscription?: {
           entity?: {
             id?: string;
-            notes?: { registration_id?: string };
+            notes?: {
+              registration_id?: string;
+              full_name?: string;
+              email?: string;
+              whatsapp_e164?: string;
+            };
           };
         };
         payment?: {
           entity?: {
             id?: string;
-            notes?: { registration_id?: string };
+            email?: string;
+            contact?: string;
+            notes?: {
+              registration_id?: string;
+              full_name?: string;
+              email?: string;
+              whatsapp_e164?: string;
+            };
           };
         };
       };
@@ -585,26 +628,51 @@ export class RegistrationService {
     registration_id?: string;
     payment_status?: PaymentStatus;
     thank_you_token?: string | null;
+    welcome_member?: WelcomeMemberDetails;
   } {
     const event = payload.event || '';
     const subEntity = payload.payload?.subscription?.entity;
     const payEntity = payload.payload?.payment?.entity;
 
+    const notes = subEntity?.notes || payEntity?.notes;
     const regId =
       subEntity?.notes?.registration_id ||
       payEntity?.notes?.registration_id ||
       (subEntity?.id ? this.subscriptionToRegId.get(subEntity.id) : undefined);
 
-    if (!regId) return { handled: false };
-    const record = this.recordsById.get(regId);
-    if (!record) return { handled: false };
-
-    if (
+    const isActivationEvent =
       event === 'subscription.authenticated' ||
       event === 'subscription.activated' ||
       event === 'subscription.charged' ||
-      event === 'payment.captured'
-    ) {
+      event === 'payment.captured';
+
+    const record = regId ? this.recordsById.get(regId) : undefined;
+
+    if (!record) {
+      // Even if the server restarted before the webhook arrived, we can still dispatch
+      // the welcome email/WhatsApp using the verified Razorpay webhook notes.
+      if (isActivationEvent && notes && (notes.email || notes.whatsapp_e164 || payEntity?.email)) {
+        const fallbackRegId =
+          regId || subEntity?.id || payEntity?.id || 'GROWX-MEMBER';
+        return {
+          handled: true,
+          registration_id: fallbackRegId,
+          payment_status: 'active',
+          thank_you_token: null,
+          welcome_member: {
+            registration_id: fallbackRegId,
+            full_name: notes.full_name || 'GrowX Member',
+            email: notes.email || payEntity?.email || '',
+            whatsapp_number: notes.whatsapp_e164 || payEntity?.contact || '',
+            whatsapp_e164: notes.whatsapp_e164 || payEntity?.contact || '',
+            payment_id: payEntity?.id || subEntity?.id || fallbackRegId,
+          },
+        };
+      }
+      return { handled: false };
+    }
+
+    if (isActivationEvent) {
       record.payment_status = 'active';
       record.membership_active = true;
       if (payEntity?.id) {
@@ -612,16 +680,24 @@ export class RegistrationService {
       }
       if (!record.thank_you_token) {
         record.thank_you_token = createSignedThankYouToken(
-          regId,
+          record.registration_id,
           thankYouTokenSecret,
         );
       }
       record.updated_at = new Date().toISOString();
       return {
         handled: true,
-        registration_id: regId,
+        registration_id: record.registration_id,
         payment_status: record.payment_status,
         thank_you_token: record.thank_you_token,
+        welcome_member: {
+          registration_id: record.registration_id,
+          full_name: record.data.full_name,
+          email: record.data.email,
+          whatsapp_number: record.data.whatsapp_number,
+          whatsapp_e164: record.data.whatsapp_e164,
+          payment_id: record.razorpay_payment_id || record.registration_id,
+        },
       };
     }
 
@@ -632,13 +708,13 @@ export class RegistrationService {
       record.updated_at = new Date().toISOString();
       return {
         handled: true,
-        registration_id: regId,
+        registration_id: record.registration_id,
         payment_status: record.payment_status,
         thank_you_token: null,
       };
     }
 
-    return { handled: false, registration_id: regId };
+    return { handled: false, registration_id: record.registration_id };
   }
 
   /**
@@ -660,6 +736,7 @@ export class RegistrationService {
     message?: string;
     redirect_url?: string;
     thank_you_token?: string;
+    welcome_member?: WelcomeMemberDetails;
   } {
     const keySecret =
       typeof deps.razorpayKeySecret === 'string'
@@ -795,6 +872,14 @@ export class RegistrationService {
       statusCode: 200,
       thank_you_token: record.thank_you_token,
       redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token)}`,
+      welcome_member: {
+        registration_id: record.registration_id,
+        full_name: record.data.full_name,
+        email: record.data.email,
+        whatsapp_number: record.data.whatsapp_number,
+        whatsapp_e164: record.data.whatsapp_e164,
+        payment_id: record.razorpay_payment_id || record.registration_id,
+      },
     };
   }
 

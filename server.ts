@@ -6,6 +6,10 @@ import {
   verifyRazorpayWebhookSignature,
 } from './server/popupFormAndRazorpayBackend';
 import { saveFamilyProfileSubmission } from './server/studentProfileFormBackend';
+import {
+  getWelcomeNotificationConfigFromEnv,
+  sendWelcomeNotifications,
+} from './server/welcomeNotificationService';
 import type { NormalizedFamilySheetPayload } from './src/utils/studentProfileFormValidation';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -225,7 +229,26 @@ async function startServer() {
       req.body,
       thankYouTokenSecret,
     );
-    res.status(200).json({ ok: true, ...outcome });
+
+    if (
+      outcome.handled &&
+      outcome.payment_status === 'active' &&
+      outcome.welcome_member &&
+      registrationService.claimWelcomeDispatch(outcome.welcome_member)
+    ) {
+      void sendWelcomeNotifications(
+        outcome.welcome_member,
+        getWelcomeNotificationConfigFromEnv(),
+      );
+    }
+
+    res.status(200).json({
+      ok: true,
+      handled: outcome.handled,
+      registration_id: outcome.registration_id,
+      payment_status: outcome.payment_status,
+      thank_you_token: outcome.thank_you_token,
+    });
   });
 
   app.post('/api/payments/verify-razorpay', (req, res) => {
@@ -251,6 +274,17 @@ async function startServer() {
       thankYouTokenSecret:
         process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
     });
+
+    if (
+      result.ok &&
+      result.welcome_member &&
+      registrationService.claimWelcomeDispatch(result.welcome_member)
+    ) {
+      void sendWelcomeNotifications(
+        result.welcome_member,
+        getWelcomeNotificationConfigFromEnv(),
+      );
+    }
 
     res.setHeader('Cache-Control', 'no-store');
     res.status(result.statusCode).json({
