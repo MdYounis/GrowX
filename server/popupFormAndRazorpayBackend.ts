@@ -113,10 +113,11 @@ export function verifyRazorpayWebhookSignature(
 ): boolean {
   if (!signatureHeader || !webhookSecret) return false;
   const trimmedSig = signatureHeader.trim();
-  if (!/^[a-f0-9]{64}$/i.test(trimmedSig)) return false;
+  const trimmedSecret = webhookSecret.trim();
+  if (!trimmedSecret || !/^[a-f0-9]{64}$/i.test(trimmedSig)) return false;
 
   const expected = crypto
-    .createHmac('sha256', webhookSecret)
+    .createHmac('sha256', trimmedSecret)
     .update(rawBody)
     .digest('hex');
 
@@ -140,12 +141,18 @@ export function verifyRazorpaySubscriptionCallbackSignature(
   const cleanPaymentId = paymentId.trim();
   const cleanSubId = subscriptionId.trim();
   const cleanSig = signature.trim();
-  if (!cleanPaymentId || !cleanSubId || !/^[a-f0-9]{64}$/i.test(cleanSig)) {
+  const cleanSecret = keySecret.trim();
+  if (
+    !cleanPaymentId ||
+    !cleanSubId ||
+    !cleanSecret ||
+    !/^[a-f0-9]{64}$/i.test(cleanSig)
+  ) {
     return false;
   }
 
   const expected = crypto
-    .createHmac('sha256', keySecret)
+    .createHmac('sha256', cleanSecret)
     .update(`${cleanPaymentId}|${cleanSubId}`)
     .digest('hex');
 
@@ -169,12 +176,18 @@ export function verifyRazorpayOrderCallbackSignature(
   const cleanOrderId = orderId.trim();
   const cleanPaymentId = paymentId.trim();
   const cleanSig = signature.trim();
-  if (!cleanOrderId || !cleanPaymentId || !/^[a-f0-9]{64}$/i.test(cleanSig)) {
+  const cleanSecret = keySecret.trim();
+  if (
+    !cleanOrderId ||
+    !cleanPaymentId ||
+    !cleanSecret ||
+    !/^[a-f0-9]{64}$/i.test(cleanSig)
+  ) {
     return false;
   }
 
   const expected = crypto
-    .createHmac('sha256', keySecret)
+    .createHmac('sha256', cleanSecret)
     .update(`${cleanOrderId}|${cleanPaymentId}`)
     .digest('hex');
 
@@ -587,6 +600,7 @@ export class RegistrationService {
     if (!record) return { handled: false };
 
     if (
+      event === 'subscription.authenticated' ||
       event === 'subscription.activated' ||
       event === 'subscription.charged' ||
       event === 'payment.captured'
@@ -647,7 +661,10 @@ export class RegistrationService {
     redirect_url?: string;
     thank_you_token?: string;
   } {
-    const keySecret = deps.razorpayKeySecret?.trim();
+    const keySecret =
+      typeof deps.razorpayKeySecret === 'string'
+        ? deps.razorpayKeySecret.trim()
+        : '';
     if (!keySecret) {
       return {
         ok: false,
@@ -656,41 +673,30 @@ export class RegistrationService {
       };
     }
 
-    const subId = input.razorpay_subscription_id?.trim() || '';
-    const orderId = input.razorpay_order_id?.trim() || '';
-    const paymentId = input.razorpay_payment_id?.trim() || '';
+    const clientSubId =
+      typeof input.razorpay_subscription_id === 'string'
+        ? input.razorpay_subscription_id.trim()
+        : '';
+    const clientOrderId =
+      typeof input.razorpay_order_id === 'string'
+        ? input.razorpay_order_id.trim()
+        : '';
+    const paymentId =
+      typeof input.razorpay_payment_id === 'string'
+        ? input.razorpay_payment_id.trim()
+        : '';
+    const signature =
+      typeof input.razorpay_signature === 'string'
+        ? input.razorpay_signature.trim()
+        : '';
+    const providedRegId =
+      typeof input.registration_id === 'string'
+        ? input.registration_id.trim()
+        : '';
 
-    const isSubscriptionFlow = Boolean(subId);
-    const isOrderFlow = !isSubscriptionFlow && Boolean(orderId);
-
-    const isValidSig = isSubscriptionFlow
-      ? verifyRazorpaySubscriptionCallbackSignature(
-          paymentId,
-          subId,
-          input.razorpay_signature,
-          keySecret,
-        )
-      : isOrderFlow
-        ? verifyRazorpayOrderCallbackSignature(
-            orderId,
-            paymentId,
-            input.razorpay_signature,
-            keySecret,
-          )
-        : false;
-
-    if (!isValidSig) {
-      return {
-        ok: false,
-        statusCode: 401,
-        message: 'Payment signature verification failed.',
-      };
-    }
-
-    const mappedRegId = isSubscriptionFlow
-      ? this.subscriptionToRegId.get(subId)
-      : this.orderToRegId.get(orderId);
-    const providedRegId = input.registration_id?.trim();
+    const mappedRegId =
+      (clientSubId ? this.subscriptionToRegId.get(clientSubId) : undefined) ||
+      (clientOrderId ? this.orderToRegId.get(clientOrderId) : undefined);
 
     if (mappedRegId && providedRegId && mappedRegId !== providedRegId) {
       return {
@@ -701,28 +707,12 @@ export class RegistrationService {
     }
 
     const regId = mappedRegId || providedRegId;
-    if (!regId) {
-      return {
-        ok: false,
-        statusCode: 404,
-        message: 'Registration record not found for this payment.',
-      };
-    }
+    const record = regId ? this.recordsById.get(regId) : undefined;
 
-    const record = this.recordsById.get(regId);
-    if (!record) {
-      return {
-        ok: false,
-        statusCode: 404,
-        message: 'Registration record not found for this payment.',
-      };
-    }
+    const serverSubId = record?.razorpay_subscription_id?.trim() || '';
+    const serverOrderId = record?.razorpay_order_id?.trim() || '';
 
-    if (
-      isSubscriptionFlow &&
-      record.razorpay_subscription_id &&
-      record.razorpay_subscription_id !== subId
-    ) {
+    if (serverSubId && clientSubId && serverSubId !== clientSubId) {
       return {
         ok: false,
         statusCode: 403,
@@ -730,11 +720,7 @@ export class RegistrationService {
       };
     }
 
-    if (
-      isOrderFlow &&
-      record.razorpay_order_id &&
-      record.razorpay_order_id !== orderId
-    ) {
+    if (!serverSubId && serverOrderId && clientOrderId && serverOrderId !== clientOrderId) {
       return {
         ok: false,
         statusCode: 403,
@@ -742,13 +728,61 @@ export class RegistrationService {
       };
     }
 
+    // Prefer the authoritative server-stored subscription_id / order_id when available
+    const effectiveSubId = serverSubId || clientSubId;
+    const effectiveOrderId = !effectiveSubId ? serverOrderId || clientOrderId : '';
+
+    const isSubscriptionFlow = Boolean(effectiveSubId);
+    const isOrderFlow = !isSubscriptionFlow && Boolean(effectiveOrderId);
+
+    const isValidSig = isSubscriptionFlow
+      ? verifyRazorpaySubscriptionCallbackSignature(
+          paymentId,
+          effectiveSubId,
+          signature,
+          keySecret,
+        )
+      : isOrderFlow
+        ? verifyRazorpayOrderCallbackSignature(
+            effectiveOrderId,
+            paymentId,
+            signature,
+            keySecret,
+          )
+        : false;
+
+    if (!isValidSig) {
+      console.warn('[Razorpay Verify] Signature verification failed', {
+        flow: isSubscriptionFlow ? 'subscription' : isOrderFlow ? 'order' : 'unknown',
+        hasPaymentId: Boolean(paymentId),
+        hasSubscriptionId: Boolean(effectiveSubId),
+        hasOrderId: Boolean(effectiveOrderId),
+        hasSignature: Boolean(signature),
+        signatureLength: signature.length,
+        hasServerRecord: Boolean(record),
+      });
+      return {
+        ok: false,
+        statusCode: 401,
+        message: 'Payment signature verification failed.',
+      };
+    }
+
+    if (!regId || !record) {
+      return {
+        ok: false,
+        statusCode: 404,
+        message: 'Registration record not found for this payment.',
+      };
+    }
+
     record.payment_status = 'active';
     record.membership_active = true;
     record.razorpay_payment_id = paymentId;
     if (isSubscriptionFlow) {
-      record.razorpay_subscription_id = subId;
+      record.razorpay_subscription_id = effectiveSubId;
     } else if (isOrderFlow) {
-      record.razorpay_order_id = orderId;
+      record.razorpay_order_id = effectiveOrderId;
     }
     record.thank_you_token = createSignedThankYouToken(
       regId,

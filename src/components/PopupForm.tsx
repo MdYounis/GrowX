@@ -400,15 +400,26 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
         setIsVerifyingPayment(true);
         setPaymentMessage('');
         try {
+          const paymentId = rzResponse.razorpay_payment_id?.trim() || '';
+          const subscriptionId = (
+            rzResponse.razorpay_subscription_id ||
+            cfg.subscription_id ||
+            ''
+          ).trim();
+          const orderId = subscriptionId
+            ? ''
+            : (rzResponse.razorpay_order_id || cfg.order_id || '').trim();
+          const signature = rzResponse.razorpay_signature?.trim() || '';
+
           const verifyRes = await fetch('/api/payments/verify-razorpay', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               registration_id: summary.registration_id,
-              razorpay_payment_id: rzResponse.razorpay_payment_id,
-              razorpay_subscription_id: rzResponse.razorpay_subscription_id,
-              razorpay_order_id: rzResponse.razorpay_order_id,
-              razorpay_signature: rzResponse.razorpay_signature,
+              razorpay_payment_id: paymentId,
+              razorpay_subscription_id: subscriptionId || undefined,
+              razorpay_order_id: orderId || undefined,
+              razorpay_signature: signature,
             }),
           });
           const verifyBody = (await verifyRes.json()) as {

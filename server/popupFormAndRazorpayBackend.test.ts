@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {
   isAllowedOutboundWebhookUrl,
   RegistrationService,
+  verifyRazorpaySubscriptionCallbackSignature,
   verifyRazorpayWebhookSignature,
 } from './popupFormAndRazorpayBackend';
 
@@ -326,4 +327,124 @@ test('RegistrationService forwards Signup Popup leads to separate Popup Google S
   assert.equal(parsed.sheet_name, 'Popup Leads');
   assert.equal(parsed.whatsapp_number, '9876512345');
   assert.equal(parsed.user_type, 'parent');
+});
+
+test('Razorpay Subscription signature verifies payment_id|subscription_id with trimmed RAZORPAY_KEY_SECRET and resolves server subscription_id fallback', async () => {
+  const service = new RegistrationService();
+  const keySecret = 'rzp_live_key_secret_999';
+  const webhookSecret = 'rzp_webhook_secret_different';
+  const tokenSecret = 'test_sub_token_secret';
+
+  const mockFetch: typeof fetch = async (url) => {
+    assert.equal(String(url), 'https://api.razorpay.com/v1/subscriptions');
+    return new Response(
+      JSON.stringify({ id: 'sub_GrowXMonthly01', short_url: 'https://rzp.io/i/sub01' }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const created = await service.processRegistration(
+    {
+      full_name: 'Muhammad Younis',
+      email: 'younis@example.com',
+      country_code: '+91',
+      whatsapp_number: '9858960633',
+      students_in_family: '2',
+      user_type: 'student',
+    },
+    {
+      razorpayKeyId: 'rzp_live_public_id',
+      razorpayKeySecret: `  ${keySecret}\n`,
+      razorpayPlanId: 'plan_GrowX99',
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(created.ok, true);
+  assert.equal(created.record?.razorpay_checkout?.subscription_id, 'sub_GrowXMonthly01');
+  const regId = created.record!.registration_id;
+
+  // Exact Razorpay Subscriptions formula: payment_id + '|' + subscription_id signed with RAZORPAY_KEY_SECRET
+  const validSubSig = crypto
+    .createHmac('sha256', keySecret)
+    .update('pay_SubTest123|sub_GrowXMonthly01')
+    .digest('hex');
+
+  // Swapped order (subscription_id|payment_id) MUST fail
+  const swappedSig = crypto
+    .createHmac('sha256', keySecret)
+    .update('sub_GrowXMonthly01|pay_SubTest123')
+    .digest('hex');
+
+  // Signed with RAZORPAY_WEBHOOK_SECRET instead of RAZORPAY_KEY_SECRET MUST fail
+  const wrongSecretSig = crypto
+    .createHmac('sha256', webhookSecret)
+    .update('pay_SubTest123|sub_GrowXMonthly01')
+    .digest('hex');
+
+  assert.equal(
+    verifyRazorpaySubscriptionCallbackSignature(
+      '  pay_SubTest123  ',
+      ' sub_GrowXMonthly01\n',
+      ` ${validSubSig.toUpperCase()} `,
+      `  ${keySecret} \n`,
+    ),
+    true,
+  );
+  assert.equal(
+    verifyRazorpaySubscriptionCallbackSignature(
+      'pay_SubTest123',
+      'sub_GrowXMonthly01',
+      swappedSig,
+      keySecret,
+    ),
+    false,
+  );
+  assert.equal(
+    verifyRazorpaySubscriptionCallbackSignature(
+      'pay_SubTest123',
+      'sub_GrowXMonthly01',
+      wrongSecretSig,
+      keySecret,
+    ),
+    false,
+  );
+
+  // Even if client omits razorpay_subscription_id (or passes an extra razorpay_order_id),
+  // server uses stored subscription_id and verifies payment_id|subscription_id with trimmed RAZORPAY_KEY_SECRET
+  const verified = service.verifyRazorpayPaymentCallback(
+    {
+      registration_id: regId,
+      razorpay_payment_id: '  pay_SubTest123  ',
+      razorpay_order_id: 'order_ignored_for_sub',
+      razorpay_signature: ` ${validSubSig} `,
+    },
+    {
+      razorpayKeySecret: ` ${keySecret}\n`,
+      thankYouTokenSecret: tokenSecret,
+    },
+  );
+
+  assert.equal(verified.ok, true);
+  assert.equal(verified.statusCode, 200);
+  assert.ok(verified.redirect_url?.startsWith('/thank-you?token='));
+  assert.equal(service.getRecord(regId)?.membership_active, true);
+  assert.equal(service.getRecord(regId)?.razorpay_subscription_id, 'sub_GrowXMonthly01');
+
+  // Webhook subscription.authenticated (UPI AutoPay mandate approval) also activates membership
+  const second = await service.processRegistration({
+    full_name: 'Aisha Bano',
+    email: 'aisha@example.com',
+    country_code: '+91',
+    whatsapp_number: '9858960634',
+    students_in_family: '1',
+    user_type: 'student',
+  });
+  const secondRegId = second.record!.registration_id;
+  service.handleVerifiedRazorpayEvent({
+    event: 'subscription.authenticated',
+    payload: { subscription: { entity: { notes: { registration_id: secondRegId } } } },
+  });
+  assert.equal(service.getRecord(secondRegId)?.membership_active, true);
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'active');
 });
