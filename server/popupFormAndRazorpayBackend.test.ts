@@ -685,3 +685,178 @@ test('verifyRazorpayPaymentCallbackAsync and checkAndSyncRegistrationStatus reco
   assert.ok(paidRes.redirect_url?.startsWith('/thank-you?token='));
 });
 
+test('verifyExistingPaidMember confirms paid Razorpay member by email + WhatsApp and strictly rejects unpaid or mismatched users', async () => {
+  const tokenSecret = 'test_reverify_secret';
+  const svc = new RegistrationService();
+
+  const mockRazorpayFetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes('/v1/subscriptions?count=50')) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'sub_PaidReal123',
+              status: 'active',
+              paid_count: 1,
+              customer_id: 'cust_Real123',
+              notes: {
+                registration_id: 'GX-REAL001',
+                full_name: 'Mohd Younis',
+                email: 'younismd93@gmail.com',
+                whatsapp_e164: '+919858960633',
+                students_in_family: '4',
+                user_type: 'student',
+              },
+            },
+            {
+              id: 'sub_Unpaid999',
+              status: 'created',
+              paid_count: 0,
+              notes: {
+                registration_id: 'GX-UNPAID99',
+                full_name: 'Unpaid Student',
+                email: 'unpaid@example.com',
+                whatsapp_e164: '+919999999999',
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/v1/invoices?subscription_id=sub_PaidReal123')) {
+      return new Response(
+        JSON.stringify({
+          items: [{ status: 'paid', payment_id: 'pay_RealCaptured01' }],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/v1/payments?count=50')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  }) as typeof fetch;
+
+  // 1. Missing inputs -> 400
+  const missingRes = await svc.verifyExistingPaidMember(
+    { email: 'bad-email', whatsapp_number: '123' },
+    { razorpayKeyId: 'rzp_live_k', razorpayKeySecret: 'rzp_live_s', thankYouTokenSecret: tokenSecret, fetchFn: mockRazorpayFetch },
+  );
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.statusCode, 400);
+
+  // 2. Unpaid user -> 404 (cannot bypass payment)
+  const unpaidRes = await svc.verifyExistingPaidMember(
+    { email: 'unpaid@example.com', whatsapp_number: '9999999999' },
+    { razorpayKeyId: 'rzp_live_k', razorpayKeySecret: 'rzp_live_s', thankYouTokenSecret: tokenSecret, fetchFn: mockRazorpayFetch },
+  );
+  assert.equal(unpaidRes.ok, false);
+  assert.equal(unpaidRes.statusCode, 404);
+  assert.equal(unpaidRes.membership_active, false);
+  assert.equal(unpaidRes.redirect_url, null);
+
+  // 3. Mismatched email + paid user's phone -> 404 (prevents hijacking another member's payment)
+  const mismatchRes = await svc.verifyExistingPaidMember(
+    { email: 'attacker@example.com', whatsapp_number: '9858960633' },
+    { razorpayKeyId: 'rzp_live_k', razorpayKeySecret: 'rzp_live_s', thankYouTokenSecret: tokenSecret, fetchFn: mockRazorpayFetch },
+  );
+  assert.equal(mismatchRes.ok, false);
+  assert.equal(mismatchRes.statusCode, 404);
+  assert.equal(mismatchRes.membership_active, false);
+
+  // 4. Genuine paid user (matching Email + 10-digit WhatsApp) -> 200 + valid signed thank-you link
+  const paidRes = await svc.verifyExistingPaidMember(
+    { email: 'YOUNISMD93@gmail.com', whatsapp_number: '+91 98589 60633' },
+    { razorpayKeyId: 'rzp_live_k', razorpayKeySecret: 'rzp_live_s', thankYouTokenSecret: tokenSecret, fetchFn: mockRazorpayFetch },
+  );
+  assert.equal(paidRes.ok, true);
+  assert.equal(paidRes.statusCode, 200);
+  assert.equal(paidRes.already_member, true);
+  assert.equal(paidRes.membership_active, true);
+  assert.equal(paidRes.registration_id, 'GX-REAL001');
+  assert.ok(paidRes.thank_you_token);
+  assert.ok(paidRes.redirect_url?.startsWith('/thank-you?token='));
+
+  const tyCheck = svc.verifyThankYouAccess(paidRes.thank_you_token!, {
+    thankYouTokenSecret: tokenSecret,
+  });
+  assert.equal(tyCheck.verified, true);
+  assert.ok(tyCheck.profile_form_url?.includes('payment_id=pay_RealCaptured01'));
+});
+
+test('processRegistration detects an existing active GrowX member and returns already_member without creating a duplicate Razorpay subscription', async () => {
+  const tokenSecret = 'test_dup_guard_secret';
+  const svc = new RegistrationService();
+  let createSubCalls = 0;
+
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith('/v1/subscriptions') && init?.method === 'POST') {
+      createSubCalls += 1;
+      return new Response(
+        JSON.stringify({ id: 'sub_ShouldNotBeCreated', short_url: 'https://rzp.io/i/dup' }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/v1/subscriptions?count=50')) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: 'sub_ExistingPaid1',
+              status: 'active',
+              paid_count: 1,
+              notes: {
+                registration_id: 'GX-EXIST01',
+                full_name: 'Riya Sharma',
+                email: 'riya.member@example.com',
+                whatsapp_e164: '+919876543210',
+                students_in_family: '2',
+                user_type: 'student',
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/v1/invoices?subscription_id=sub_ExistingPaid1')) {
+      return new Response(
+        JSON.stringify({ items: [{ status: 'paid', payment_id: 'pay_Exist01' }] }),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200 });
+  }) as typeof fetch;
+
+  const res = await svc.processRegistration(
+    {
+      full_name: 'Riya Sharma',
+      email: 'riya.member@example.com',
+      country_code: '+91',
+      whatsapp_number: '9876543210',
+      students_in_family: '2',
+      user_type: 'student',
+    },
+    {
+      razorpayKeyId: 'rzp_live_k',
+      razorpayKeySecret: 'rzp_live_s',
+      razorpayPlanId: 'plan_123',
+      thankYouTokenSecret: tokenSecret,
+      checkExistingPaidOnRazorpay: true,
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.already_member, true);
+  assert.equal(res.record?.membership_active, true);
+  assert.equal(res.record?.razorpay_checkout, null);
+  assert.ok(res.record?.redirect_url?.startsWith('/thank-you?token='));
+  assert.equal(createSubCalls, 0, 'Must NOT create a duplicate Razorpay subscription for an existing paid member');
+});
+
+

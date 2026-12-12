@@ -303,11 +303,17 @@ async function startServer() {
       razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
       razorpayPlanId: process.env.RAZORPAY_PLAN_ID,
       razorpayCheckoutUrl: process.env.RAZORPAY_CHECKOUT_URL,
+      thankYouTokenSecret:
+        process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+      checkExistingPaidOnRazorpay: true,
     });
 
+    res.setHeader('Cache-Control', 'no-store');
     res.status(result.statusCode).json({
       ok: result.ok,
       duplicate: result.duplicate ?? false,
+      already_member: result.already_member ?? false,
+      profile_completed: result.profile_completed ?? false,
       message: result.message,
       errors: result.errors,
       record: result.record,
@@ -425,6 +431,73 @@ async function startServer() {
     });
   });
 
+  // Authoritative "Already Paid? Verify & Continue" endpoint across Razorpay + Supabase + durable state
+  app.post('/api/payments/reverify', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({
+        ok: false,
+        already_member: false,
+        membership_active: false,
+        message: 'Bahut zyada verification attempts ho gaye hain. Kripya 1 minute baad dobara try karein.',
+      });
+      return;
+    }
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({
+        ok: false,
+        already_member: false,
+        membership_active: false,
+        message: 'Invalid verification request.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const result = await registrationService.verifyExistingPaidMember(
+      {
+        email: typeof body.email === 'string' ? body.email : undefined,
+        whatsapp_number:
+          typeof body.whatsapp_number === 'string' ? body.whatsapp_number : undefined,
+        country_code:
+          typeof body.country_code === 'string' ? body.country_code : undefined,
+        registration_id:
+          typeof body.registration_id === 'string' ? body.registration_id : undefined,
+        subscription_id:
+          typeof body.subscription_id === 'string' ? body.subscription_id : undefined,
+        full_name:
+          typeof body.full_name === 'string' ? body.full_name : undefined,
+      },
+      {
+        razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+        razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
+        thankYouTokenSecret:
+          process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+        supabaseConfig: getSupabaseConfigFromEnv(),
+      },
+    );
+
+    if (result.ok && result.welcome_member) {
+      triggerVerifiedWelcomeNotifications(result.welcome_member, 'payment.reverified');
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(result.statusCode).json({
+      ok: result.ok,
+      already_member: result.already_member,
+      membership_active: result.membership_active,
+      profile_completed: result.profile_completed,
+      registration_id: result.registration_id,
+      member_id: result.member_id,
+      full_name: result.full_name,
+      payment_status: result.payment_status,
+      thank_you_token: result.thank_you_token,
+      redirect_url: result.redirect_url,
+      message: result.message,
+    });
+  });
+
   // Handles Razorpay full-page POST redirect callback (mobile UPI / bank 3DS redirects)
   app.post('/api/payments/razorpay-callback', async (req, res) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
@@ -499,6 +572,12 @@ async function startServer() {
       typeof req.query.subscription_id === 'string'
         ? req.query.subscription_id.trim()
         : undefined;
+    const emailHint =
+      typeof req.query.email === 'string' ? req.query.email.trim() : undefined;
+    const whatsappHint =
+      typeof req.query.whatsapp === 'string'
+        ? req.query.whatsapp.trim()
+        : undefined;
     const syncWithRazorpay = req.query.sync === '1' || req.query.sync === 'true';
 
     if (!registrationId && !subscriptionId) {
@@ -510,6 +589,8 @@ async function startServer() {
       {
         registrationId,
         subscriptionId,
+        email: emailHint,
+        whatsapp: whatsappHint,
         syncWithRazorpay,
       },
       {

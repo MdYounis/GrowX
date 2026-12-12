@@ -87,8 +87,13 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
 
 interface SubmittedRegistrationSummary {
   registration_id: string;
+  member_id?: string | null;
   payment_status: 'pending_payment' | 'active' | 'payment_failed';
   membership_active: boolean;
+  already_member?: boolean;
+  profile_completed?: boolean;
+  redirect_url?: string | null;
+  status_message?: string;
   checkout_url: string | null;
   razorpay_configured: boolean;
   razorpay_checkout: RazorpayCheckoutConfig | null;
@@ -135,6 +140,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
   const [paymentMessage, setPaymentMessage] = useState<string>('');
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [isReverifyingFromForm, setIsReverifyingFromForm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedRecord, setSubmittedRecord] =
     useState<SubmittedRegistrationSummary | null>(null);
@@ -150,6 +156,12 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
       const qs = new URLSearchParams();
       if (summary.razorpay_checkout?.subscription_id) {
         qs.set('subscription_id', summary.razorpay_checkout.subscription_id);
+      }
+      if (summary.email) {
+        qs.set('email', summary.email);
+      }
+      if (summary.contact) {
+        qs.set('whatsapp', summary.contact);
       }
       if (syncWithRazorpay) {
         qs.set('sync', '1');
@@ -185,7 +197,15 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
   // Automatically poll backend & Razorpay status while user completes UPI / Checkout payment
   useEffect(() => {
-    if (!open || !submittedRecord || !submittedRecord.razorpay_configured) return;
+    if (
+      !open ||
+      !submittedRecord ||
+      submittedRecord.already_member ||
+      submittedRecord.membership_active ||
+      !submittedRecord.razorpay_configured
+    ) {
+      return;
+    }
     redirectedRef.current = false;
 
     let cancelled = false;
@@ -371,12 +391,18 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
       const body = (await response.json()) as {
         ok?: boolean;
+        already_member?: boolean;
+        profile_completed?: boolean;
         message?: string;
         errors?: RegistrationValidationErrors;
         record?: {
           registration_id: string;
+          member_id?: string | null;
           payment_status: 'pending_payment' | 'active' | 'payment_failed';
           membership_active: boolean;
+          already_member?: boolean;
+          profile_completed?: boolean;
+          redirect_url?: string | null;
           checkout_url: string | null;
           razorpay_configured: boolean;
           razorpay_checkout: RazorpayCheckoutConfig | null;
@@ -395,22 +421,42 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
         return;
       }
 
+      const isAlreadyActiveMember = Boolean(
+        body.already_member ||
+          body.record.already_member ||
+          (body.record.membership_active && body.record.payment_status === 'active'),
+      );
+
       // Check server-returned checkout URL first, then configured VITE_CHECKOUT_URL
       const candidateCheckoutUrl =
         body.record.checkout_url || SITE_CONFIG.checkoutUrl || '';
       const safeCheckoutUrl = isSafeHttpUrl(candidateCheckoutUrl)
         ? candidateCheckoutUrl
         : null;
+      const safeRedirectUrl =
+        typeof body.record.redirect_url === 'string' &&
+        body.record.redirect_url.startsWith('/thank-you?token=')
+          ? body.record.redirect_url
+          : null;
 
       const summary: SubmittedRegistrationSummary = {
         registration_id: body.record.registration_id,
+        member_id: body.record.member_id ?? null,
         payment_status: body.record.payment_status,
         membership_active: body.record.membership_active,
-        checkout_url: safeCheckoutUrl,
-        razorpay_configured: Boolean(
-          safeCheckoutUrl || body.record.razorpay_checkout,
+        already_member: isAlreadyActiveMember,
+        profile_completed: Boolean(
+          body.profile_completed ?? body.record.profile_completed,
         ),
-        razorpay_checkout: body.record.razorpay_checkout ?? null,
+        redirect_url: safeRedirectUrl,
+        status_message: body.message,
+        checkout_url: isAlreadyActiveMember ? null : safeCheckoutUrl,
+        razorpay_configured: isAlreadyActiveMember
+          ? false
+          : Boolean(safeCheckoutUrl || body.record.razorpay_checkout),
+        razorpay_checkout: isAlreadyActiveMember
+          ? null
+          : (body.record.razorpay_checkout ?? null),
         recurring_disclosure: body.record.recurring_disclosure,
         full_name: draft.full_name.trim(),
         email: draft.email.trim(),
@@ -419,6 +465,12 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
       setPaymentMessage('');
       setSubmittedRecord(summary);
+
+      if (isAlreadyActiveMember) {
+        // Never double-charge an existing active GrowX member
+        idempotencyKeyRef.current = createIdempotencyKey();
+        return;
+      }
 
       pushPermittedAdEvent('growx_signup_submitted', {
         user_type: draft.user_type,
@@ -456,6 +508,165 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
     } finally {
       setIsSubmitting(false);
       submittingRef.current = false;
+    }
+  };
+
+  const handleReverifyFromForm = async () => {
+    if (isSubmitting || isReverifyingFromForm) return;
+
+    const cleanEmail = draft.email.trim().toLowerCase();
+    const cleanDigits = draft.whatsapp_number.replace(/\D/g, '');
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
+    const nextErrors: RegistrationValidationErrors = {};
+    if (!emailValid) {
+      nextErrors.email = 'Apna registered email address enter karein.';
+    }
+    if (cleanDigits.length < 10) {
+      nextErrors.whatsapp_number = 'Apna 10-digit registered WhatsApp number enter karein.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      setSubmitError(
+        'Payment verify karne ke liye apna registered Email aur 10-digit WhatsApp number enter karein.',
+      );
+      return;
+    }
+
+    setErrors({});
+    setSubmitError('');
+    setIsReverifyingFromForm(true);
+
+    try {
+      const res = await fetch('/api/payments/reverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          whatsapp_number: cleanDigits,
+          country_code: draft.country_code,
+          full_name: draft.full_name.trim() || undefined,
+        }),
+      });
+
+      const body = (await res.json()) as {
+        ok?: boolean;
+        already_member?: boolean;
+        membership_active?: boolean;
+        profile_completed?: boolean;
+        registration_id?: string;
+        member_id?: string | null;
+        full_name?: string;
+        redirect_url?: string | null;
+        message?: string;
+      };
+
+      const safeRedirectUrl =
+        typeof body.redirect_url === 'string' &&
+        body.redirect_url.startsWith('/thank-you?token=')
+          ? body.redirect_url
+          : null;
+
+      if (res.ok && body.ok && body.membership_active && safeRedirectUrl) {
+        setSubmittedRecord({
+          registration_id: body.registration_id || 'GROWX-MEMBER',
+          member_id: body.member_id ?? null,
+          payment_status: 'active',
+          membership_active: true,
+          already_member: true,
+          profile_completed: Boolean(body.profile_completed),
+          redirect_url: safeRedirectUrl,
+          status_message: body.message,
+          checkout_url: null,
+          razorpay_configured: false,
+          razorpay_checkout: null,
+          recurring_disclosure: '',
+          full_name: body.full_name || draft.full_name.trim() || 'GrowX Member',
+          email: cleanEmail,
+          contact: `${draft.country_code}${cleanDigits}`,
+        });
+        return;
+      }
+
+      setSubmitError(
+        body.message ||
+          'Aapki verified payment abhi confirm nahi hui hai. Aage badhne ke liye kripya payment complete karein.',
+      );
+    } catch {
+      setSubmitError(
+        'Verification check karte waqt network error aaya. Kripya dobara try karein.',
+      );
+    } finally {
+      setIsReverifyingFromForm(false);
+    }
+  };
+
+  const handleReverifyFromCheckout = async (summary: SubmittedRegistrationSummary) => {
+    setIsCheckingStatus(true);
+    setPaymentMessage('');
+    try {
+      const res = await fetch('/api/payments/reverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          registration_id: summary.registration_id,
+          subscription_id: summary.razorpay_checkout?.subscription_id || undefined,
+          email: summary.email,
+          whatsapp_number: summary.contact,
+          full_name: summary.full_name,
+        }),
+      });
+      const body = (await res.json()) as {
+        ok?: boolean;
+        membership_active?: boolean;
+        profile_completed?: boolean;
+        registration_id?: string;
+        member_id?: string | null;
+        full_name?: string;
+        redirect_url?: string | null;
+        message?: string;
+      };
+      const safeRedirectUrl =
+        typeof body.redirect_url === 'string' &&
+        body.redirect_url.startsWith('/thank-you?token=')
+          ? body.redirect_url
+          : null;
+
+      if (res.ok && body.ok && body.membership_active && safeRedirectUrl) {
+        if (body.profile_completed) {
+          setSubmittedRecord({
+            ...summary,
+            registration_id: body.registration_id || summary.registration_id,
+            member_id: body.member_id ?? null,
+            payment_status: 'active',
+            membership_active: true,
+            already_member: true,
+            profile_completed: true,
+            redirect_url: safeRedirectUrl,
+            status_message: body.message,
+            razorpay_configured: false,
+            razorpay_checkout: null,
+          });
+          return;
+        }
+        redirectedRef.current = true;
+        window.location.assign(safeRedirectUrl);
+        return;
+      }
+
+      setPaymentMessage(
+        body.message ||
+          'Payment abhi confirm nahi hui hai. Agar UPI/Bank se paise kat chuke hain toh 1 minute baad dobara "Already Paid? Verify & Continue" click karein.',
+      );
+    } catch {
+      const fallbackConfirmed = await checkRegistrationPaymentStatus(summary, true);
+      if (!fallbackConfirmed) {
+        setPaymentMessage(
+          'Network error aaya. Kripya dobara "Already Paid? Verify & Continue" click karein.',
+        );
+      }
+    } finally {
+      setIsCheckingStatus(false);
     }
   };
 
@@ -689,7 +900,78 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
           {/* FORM BODY / POST-SUBMIT CARD */}
           <div className="relative z-10 -mt-2 rounded-t-[24px] bg-white px-4 sm:px-8 pt-4 sm:pt-5 pb-5 sm:pb-6 shadow-[0_-10px_28px_-14px_rgba(109,40,217,0.16)]">
-            {submittedRecord ? (
+            {submittedRecord && submittedRecord.already_member ? (
+              /* VERIFIED EXISTING GROWX MEMBER STATE — Never double-charges! */
+              <div className="py-2 space-y-5" role="status" aria-live="polite">
+                <div className="flex flex-col items-center text-center">
+                  <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 mb-3">
+                    <CheckCircle2 className="w-8 h-8" strokeWidth={2.2} aria-hidden="true" />
+                  </span>
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-[#30145C]">
+                    You are already a GrowX Member!
+                  </h3>
+                  <p className="mt-1.5 text-sm text-[#2B2040]/85 max-w-md">
+                    Welcome back, <strong className="text-[#30145C]">{submittedRecord.full_name}</strong>.
+                    {submittedRecord.member_id ? (
+                      <>
+                        {' '}Member ID:{' '}
+                        <span className="inline-block rounded-md bg-[#EDE9FE] px-2 py-0.5 font-mono text-xs font-bold text-[#6D28D9]">
+                          {submittedRecord.member_id}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {' '}Reference:{' '}
+                        <span className="inline-block rounded-md bg-[#EDE9FE] px-2 py-0.5 font-mono text-xs font-bold text-[#6D28D9]">
+                          {submittedRecord.registration_id}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#F4FBF7] border border-emerald-200 p-4 space-y-2 text-xs sm:text-[13.5px] leading-relaxed text-[#1F2937]">
+                  <div className="flex items-center gap-2 font-bold text-emerald-800">
+                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                    <span>
+                      {submittedRecord.profile_completed
+                        ? 'Status: Active GrowX Member • Detailed Profile Completed'
+                        : 'Status: Verified Paid Member • No Need to Pay Again'}
+                    </span>
+                  </div>
+                  <p className="text-[#2B2040]/85">
+                    {submittedRecord.status_message ||
+                      (submittedRecord.profile_completed
+                        ? 'Aapki payment aur Detailed Family Profile dono already verified & saved hain. Dobara pay karne ki zaroorat nahi hai.'
+                        : 'Aapki payment Razorpay par verified hai — dobara pay karne ki zaroorat nahi hai. Neeche click karke aage continue karein aur apna Detailed Family Profile complete karein.')}
+                  </p>
+                </div>
+
+                {submittedRecord.redirect_url && (
+                  <a
+                    href={submittedRecord.redirect_url}
+                    className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)]"
+                  >
+                    <span>
+                      {submittedRecord.profile_completed
+                        ? 'View Membership Confirmation & Profile'
+                        : 'Continue to Thank You & Complete Profile'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </a>
+                )}
+
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={handleClose}
+                    className="rounded-full border border-[#DDD6FE] bg-white px-6 py-2.5 text-sm font-semibold text-[#30145C] hover:border-[#6D28D9] hover:text-[#6D28D9] transition-colors cursor-pointer"
+                  >
+                    Return to GrowX
+                  </button>
+                </div>
+              </div>
+            ) : submittedRecord ? (
               /* POST-SUBMISSION STATE — Never claims membership is active before verified payment */
               <div className="py-2 space-y-5" role="status" aria-live="polite">
                 <div className="flex flex-col items-center text-center">
@@ -763,26 +1045,13 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                     <button
                       type="button"
                       disabled={isVerifyingPayment || isCheckingStatus}
-                      onClick={async () => {
-                        setIsCheckingStatus(true);
-                        setPaymentMessage('');
-                        const confirmed = await checkRegistrationPaymentStatus(
-                          submittedRecord,
-                          true,
-                        );
-                        setIsCheckingStatus(false);
-                        if (!confirmed) {
-                          setPaymentMessage(
-                            'Payment abhi confirm nahi hui hai. Agar UPI/Bank se paise kat chuke hain toh 5–10 seconds baad dobara "Already Paid? Verify & Continue" click karein.',
-                          );
-                        }
-                      }}
+                      onClick={() => handleReverifyFromCheckout(submittedRecord)}
                       className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full border border-[#C4B5FD] bg-[#F8F5FF] px-5 py-2.5 text-sm font-bold text-[#6D28D9] hover:bg-[#EFE6FF] hover:border-[#6D28D9] transition-colors cursor-pointer disabled:opacity-60"
                     >
                       {isCheckingStatus ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                          <span>Checking Razorpay Confirmation…</span>
+                          <span>Verifying Payment with Razorpay…</span>
                         </>
                       ) : (
                         <>
@@ -793,13 +1062,33 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                     </button>
                   </div>
                 ) : submittedRecord.checkout_url ? (
-                  <a
-                    href={submittedRecord.checkout_url}
-                    className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white"
-                  >
-                    <span>Proceed to Razorpay Checkout</span>
-                    <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  </a>
+                  <div className="space-y-2.5">
+                    <a
+                      href={submittedRecord.checkout_url}
+                      className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white"
+                    >
+                      <span>Proceed to Razorpay Checkout</span>
+                      <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </a>
+                    <button
+                      type="button"
+                      disabled={isCheckingStatus}
+                      onClick={() => handleReverifyFromCheckout(submittedRecord)}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full border border-[#C4B5FD] bg-[#F8F5FF] px-5 py-2.5 text-sm font-bold text-[#6D28D9] hover:bg-[#EFE6FF] hover:border-[#6D28D9] transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {isCheckingStatus ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                          <span>Verifying Payment with Razorpay…</span>
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Already Paid? Verify &amp; Continue</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 ) : (
                   <div className="rounded-2xl bg-[#EDE9FE]/65 border border-[#8B5CF6]/25 p-4 text-xs sm:text-[13px] leading-relaxed text-[#30145C]">
                     Razorpay checkout is not connected yet. Your details have been
@@ -1171,22 +1460,41 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                   </p>
                 </div>
 
-                {/* FULL-WIDTH SUBMIT BUTTON */}
-                <div className="pt-1">
+                {/* FULL-WIDTH SUBMIT BUTTON + ALREADY PAID RE-VERIFY */}
+                <div className="pt-1 space-y-2">
                   <button
                     type="submit"
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || isReverifyingFromForm}
                     className="growx-gradient-btn w-full min-h-[48px] sm:min-h-[52px] inline-flex items-center justify-center gap-2.5 rounded-full px-7 py-3 text-base sm:text-[17px] font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
                   >
                     {isSubmitting ? (
                       <>
                         <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                        <span>Submitting Registration…</span>
+                        <span>Checking &amp; Submitting…</span>
                       </>
                     ) : (
                       <>
                         <span>Join GrowX Now</span>
                         <ArrowRight className="w-5 h-5 shrink-0" strokeWidth={2.4} aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isReverifyingFromForm}
+                    onClick={handleReverifyFromForm}
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-full border border-[#C4B5FD] bg-[#F8F5FF] px-5 py-2 text-xs sm:text-sm font-bold text-[#6D28D9] hover:bg-[#EFE6FF] hover:border-[#6D28D9] transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+                  >
+                    {isReverifyingFromForm ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                        <span>Verifying Payment with Razorpay…</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Already Paid? Verify &amp; Continue</span>
                       </>
                     )}
                   </button>

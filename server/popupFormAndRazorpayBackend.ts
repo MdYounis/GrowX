@@ -17,6 +17,7 @@ import {
   type MakeScenarioConfig,
 } from './makeAutomationService';
 import {
+  findCompletedFamilyProfileInSupabase,
   insertLeadToSupabase,
   insertPopupFormToSupabase,
   isSupabaseConfigured,
@@ -92,13 +93,20 @@ export interface RegistrationProcessResult {
   ok: boolean;
   statusCode: number;
   duplicate?: boolean;
+  already_member?: boolean;
+  profile_completed?: boolean;
   errors?: RegistrationValidationErrors;
   message?: string;
   record?: {
     registration_id: string;
     lead_code: string;
+    member_id?: string | null;
     payment_status: PaymentStatus;
     membership_active: boolean;
+    already_member?: boolean;
+    profile_completed?: boolean;
+    thank_you_token?: string | null;
+    redirect_url?: string | null;
     checkout_url: string | null;
     razorpay_configured: boolean;
     razorpay_checkout: RazorpayCheckoutPayload | null;
@@ -107,6 +115,34 @@ export interface RegistrationProcessResult {
     popup_sheet_status: 'sent' | 'not_configured' | 'failed';
     recurring_disclosure: string;
   };
+}
+
+export interface ReverifyPaidMemberResult {
+  ok: boolean;
+  statusCode: number;
+  already_member: boolean;
+  membership_active: boolean;
+  profile_completed: boolean;
+  registration_id?: string;
+  member_id?: string | null;
+  full_name?: string;
+  payment_status?: PaymentStatus;
+  thank_you_token?: string | null;
+  redirect_url?: string | null;
+  welcome_member?: WelcomeMemberDetails;
+  message: string;
+}
+
+export function normalizePhone10(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return digits;
 }
 
 const RECURRING_DISCLOSURE =
@@ -443,6 +479,7 @@ export interface RegistrationStoreDeps {
   razorpayPlanId?: string;
   razorpayCheckoutUrl?: string;
   thankYouTokenSecret?: string;
+  checkExistingPaidOnRazorpay?: boolean;
   fetchFn?: typeof fetch;
 }
 
@@ -764,6 +801,96 @@ export class RegistrationService {
     }
 
     const validated = validation.data;
+
+    // 0. Guard against double-charging an already-active GrowX member (checks local durable store + Razorpay)
+    const existingActiveLocal = this.findLocalActiveRecordByIdentity(
+      validated.email,
+      validated.whatsapp_number,
+    );
+    let existingActiveRecord = existingActiveLocal;
+
+    if (!existingActiveRecord && deps.checkExistingPaidOnRazorpay) {
+      const reconciled = await this.reconcilePaidMemberFromRazorpay(
+        {
+          email: validated.email,
+          whatsappRaw: validated.whatsapp_number,
+          fullName: validated.full_name,
+        },
+        {
+          razorpayKeyId: deps.razorpayKeyId,
+          razorpayKeySecret: deps.razorpayKeySecret,
+          thankYouTokenSecret: deps.thankYouTokenSecret,
+          fetchFn: deps.fetchFn,
+        },
+      );
+      if (reconciled?.record) {
+        existingActiveRecord = reconciled.record;
+      }
+    }
+
+    if (
+      existingActiveRecord &&
+      existingActiveRecord.membership_active &&
+      existingActiveRecord.payment_status === 'active'
+    ) {
+      if (!existingActiveRecord.thank_you_token) {
+        existingActiveRecord.thank_you_token = createSignedThankYouToken(
+          existingActiveRecord.registration_id,
+          deps.thankYouTokenSecret,
+          Date.now(),
+          this.buildThankYouClaims(existingActiveRecord),
+        );
+        this.persistToDisk();
+      }
+
+      let profileCompleted = false;
+      if (
+        deps.checkExistingPaidOnRazorpay &&
+        isSupabaseConfigured(deps.supabaseConfig)
+      ) {
+        const profileCheck = await findCompletedFamilyProfileInSupabase(
+          {
+            email: existingActiveRecord.data.email || validated.email,
+            whatsapp10:
+              existingActiveRecord.data.whatsapp_number ||
+              validated.whatsapp_number,
+          },
+          { config: deps.supabaseConfig, fetchFn: deps.fetchFn },
+        );
+        profileCompleted = profileCheck.completed;
+      }
+
+      const redirectUrl = `/thank-you?token=${encodeURIComponent(existingActiveRecord.thank_you_token)}`;
+      return {
+        ok: true,
+        statusCode: 200,
+        duplicate: true,
+        already_member: true,
+        profile_completed: profileCompleted,
+        message: profileCompleted
+          ? 'You are already a GrowX Member! Aapki payment aur Detailed Family Profile dono already complete hain — dobara pay karne ki zaroorat nahi hai.'
+          : 'You are already a GrowX Member! Aapki payment already verified hai — dobara pay karne ki zaroorat nahi hai.',
+        record: {
+          registration_id: existingActiveRecord.registration_id,
+          lead_code: existingActiveRecord.lead_code,
+          member_id: existingActiveRecord.member_id,
+          payment_status: 'active',
+          membership_active: true,
+          already_member: true,
+          profile_completed: profileCompleted,
+          thank_you_token: existingActiveRecord.thank_you_token,
+          redirect_url: redirectUrl,
+          checkout_url: null,
+          razorpay_configured: false,
+          razorpay_checkout: null,
+          supabase_status: existingActiveRecord.supabase_status,
+          make_webhook_status: existingActiveRecord.make_webhook_status,
+          popup_sheet_status: existingActiveRecord.popup_sheet_status,
+          recurring_disclosure: RECURRING_DISCLOSURE,
+        },
+      };
+    }
+
     const idempotencyKey =
       typeof rawInput.idempotency_key === 'string'
         ? rawInput.idempotency_key.trim().slice(0, 80)
@@ -1792,6 +1919,451 @@ export class RegistrationService {
     };
   }
 
+  private findLocalActiveRecordByIdentity(
+    email?: string,
+    whatsappRaw?: string,
+  ): RegistrationRecord | undefined {
+    const cleanEmail = email?.trim().toLowerCase() || '';
+    const cleanPhone10 = normalizePhone10(whatsappRaw);
+    if (!cleanEmail || cleanPhone10.length !== 10) return undefined;
+
+    for (const rec of this.recordsById.values()) {
+      if (!rec.membership_active || rec.payment_status !== 'active') continue;
+      const recEmail = (rec.data.email || '').trim().toLowerCase();
+      const recPhone10 = normalizePhone10(
+        rec.data.whatsapp_number || rec.data.whatsapp_e164,
+      );
+      if (recEmail === cleanEmail && recPhone10 === cleanPhone10) {
+        return rec;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Reconciles a paid GrowX member directly against Razorpay's live APIs:
+   * 1. Specific subscription (`GET /v1/subscriptions/{id}`) + its paid invoices (`GET /v1/invoices?subscription_id={id}`)
+   * 2. Recent active subscriptions (`GET /v1/subscriptions?count=50`) matched by Email + 10-digit WhatsApp
+   * 3. Recent captured payments (`GET /v1/payments?count=50`) matched by Email + 10-digit WhatsApp
+   */
+  private async reconcilePaidMemberFromRazorpay(
+    params: {
+      registrationId?: string;
+      subscriptionId?: string;
+      email?: string;
+      whatsappRaw?: string;
+      fullName?: string;
+    },
+    deps: {
+      razorpayKeyId?: string;
+      razorpayKeySecret?: string;
+      thankYouTokenSecret?: string;
+      fetchFn?: typeof fetch;
+    },
+  ): Promise<{
+    record: RegistrationRecord;
+    welcome_member?: WelcomeMemberDetails;
+  } | null> {
+    const keyId = deps.razorpayKeyId?.trim() || '';
+    const keySecret = deps.razorpayKeySecret?.trim() || '';
+    if (!keyId || !keySecret) return null;
+
+    const fetchImpl = deps.fetchFn ?? fetch;
+    const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const cleanRegId = params.registrationId?.trim() || '';
+    const cleanSubId = params.subscriptionId?.trim() || '';
+    const cleanEmail = params.email?.trim().toLowerCase() || '';
+    const cleanPhone10 = normalizePhone10(params.whatsappRaw);
+
+    const fetchPaidInvoicePaymentId = async (subId: string): Promise<string> => {
+      try {
+        const invRes = await fetchImpl(
+          `https://api.razorpay.com/v1/invoices?subscription_id=${encodeURIComponent(subId)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (!invRes.ok) return '';
+        const invJson = (await invRes.json()) as {
+          items?: Array<{ status?: string; payment_id?: string | null }>;
+        };
+        const paidInv = invJson.items?.find(
+          (inv) => inv.status === 'paid' && Boolean(inv.payment_id),
+        );
+        return paidInv?.payment_id?.trim() || '';
+      } catch {
+        return '';
+      }
+    };
+
+    const identityMatches = (
+      candidateEmail?: string,
+      candidatePhone?: string,
+    ): boolean => {
+      if (!cleanEmail || cleanPhone10.length !== 10) return false;
+      const cEmail = (candidateEmail || '').trim().toLowerCase();
+      const cPhone10 = normalizePhone10(candidatePhone);
+      // If a field exists on the Razorpay entity, it MUST match (prevents spoofing with only phone or only email)
+      if (cEmail && cEmail !== cleanEmail) return false;
+      if (cPhone10 && cPhone10 !== cleanPhone10) return false;
+      return Boolean(
+        (cEmail && cEmail === cleanEmail) ||
+          (cPhone10 && cPhone10 === cleanPhone10),
+      );
+    };
+
+    // A. Check specific subscription ID directly (plus its invoices)
+    if (cleanSubId && /^sub_[A-Za-z0-9]+$/.test(cleanSubId)) {
+      try {
+        const subRes = await fetchImpl(
+          `https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(cleanSubId)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (subRes.ok) {
+          const subJson = (await subRes.json()) as {
+            id?: string;
+            status?: string;
+            paid_count?: number;
+            customer_id?: string;
+            notes?: Record<string, string | undefined>;
+          };
+          const paidInvoicePayId = await fetchPaidInvoicePaymentId(cleanSubId);
+          const isPaid =
+            subJson.status === 'active' ||
+            (typeof subJson.paid_count === 'number' && subJson.paid_count >= 1) ||
+            Boolean(paidInvoicePayId);
+
+          if (isPaid) {
+            const notes = subJson.notes || {};
+            const effectiveRegId =
+              cleanRegId ||
+              notes.registration_id?.trim() ||
+              this.subscriptionToRegId.get(cleanSubId) ||
+              cleanSubId;
+            let record = this.recordsById.get(effectiveRegId);
+            if (!record) {
+              record = this.createFallbackRecordFromExternal({
+                registrationId: effectiveRegId,
+                fullName: notes.full_name || params.fullName || 'GrowX Member',
+                email: notes.email || cleanEmail,
+                whatsappRaw: notes.whatsapp_e164 || cleanPhone10,
+                studentsInFamily: notes.students_in_family || '1',
+                userType: notes.user_type || 'student',
+                subscriptionId: cleanSubId,
+                paymentId: paidInvoicePayId || null,
+                customerId: subJson.customer_id || null,
+              });
+            }
+            const welcomeMember = this.activateRecord(record, {
+              paymentId: paidInvoicePayId || record.razorpay_payment_id,
+              subscriptionId: cleanSubId,
+              customerId: subJson.customer_id || record.razorpay_customer_id,
+              thankYouTokenSecret: deps.thankYouTokenSecret,
+            });
+            return { record, welcome_member: welcomeMember };
+          }
+        }
+      } catch {
+        // Continue to identity search below
+      }
+    }
+
+    // B. Search Razorpay active/paid subscriptions by verified Email + 10-digit WhatsApp
+    if (cleanEmail && cleanPhone10.length === 10) {
+      try {
+        const subsRes = await fetchImpl(
+          'https://api.razorpay.com/v1/subscriptions?count=50',
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (subsRes.ok) {
+          const subsJson = (await subsRes.json()) as {
+            items?: Array<{
+              id?: string;
+              status?: string;
+              paid_count?: number;
+              customer_id?: string;
+              notes?: Record<string, string | undefined>;
+            }>;
+          };
+          const matchedSub = subsJson.items?.find((item) => {
+            const isPaid =
+              item.status === 'active' ||
+              (typeof item.paid_count === 'number' && item.paid_count >= 1);
+            if (!isPaid || !item.id) return false;
+            return identityMatches(item.notes?.email, item.notes?.whatsapp_e164);
+          });
+
+          if (matchedSub?.id) {
+            const notes = matchedSub.notes || {};
+            const paidInvoicePayId = await fetchPaidInvoicePaymentId(matchedSub.id);
+            const effectiveRegId =
+              notes.registration_id?.trim() ||
+              this.subscriptionToRegId.get(matchedSub.id) ||
+              matchedSub.id;
+            let record = this.recordsById.get(effectiveRegId);
+            if (!record) {
+              record = this.createFallbackRecordFromExternal({
+                registrationId: effectiveRegId,
+                fullName: notes.full_name || params.fullName || 'GrowX Member',
+                email: notes.email || cleanEmail,
+                whatsappRaw: notes.whatsapp_e164 || cleanPhone10,
+                studentsInFamily: notes.students_in_family || '1',
+                userType: notes.user_type || 'student',
+                subscriptionId: matchedSub.id,
+                paymentId: paidInvoicePayId || null,
+                customerId: matchedSub.customer_id || null,
+              });
+            }
+            const welcomeMember = this.activateRecord(record, {
+              paymentId: paidInvoicePayId || record.razorpay_payment_id,
+              subscriptionId: matchedSub.id,
+              customerId: matchedSub.customer_id || record.razorpay_customer_id,
+              thankYouTokenSecret: deps.thankYouTokenSecret,
+            });
+            return { record, welcome_member: welcomeMember };
+          }
+        }
+      } catch {
+        // Fall through to captured payments search
+      }
+
+      // C. Search Razorpay captured payments by verified Email + 10-digit WhatsApp
+      try {
+        const paysRes = await fetchImpl(
+          'https://api.razorpay.com/v1/payments?count=50',
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (paysRes.ok) {
+          const paysJson = (await paysRes.json()) as {
+            items?: Array<{
+              id?: string;
+              status?: string;
+              captured?: boolean;
+              email?: string;
+              contact?: string;
+              customer_id?: string;
+              order_id?: string;
+              notes?: Record<string, string | undefined>;
+            }>;
+          };
+          const matchedPay = paysJson.items?.find((item) => {
+            const isCaptured =
+              item.status === 'captured' || item.captured === true;
+            if (!isCaptured || !item.id) return false;
+            const itemEmail = item.notes?.email || item.email;
+            const itemContact = item.notes?.whatsapp_e164 || item.contact;
+            return identityMatches(itemEmail, itemContact);
+          });
+
+          if (matchedPay?.id) {
+            const notes = matchedPay.notes || {};
+            const effectiveRegId =
+              notes.registration_id?.trim() ||
+              (matchedPay.order_id
+                ? this.orderToRegId.get(matchedPay.order_id)
+                : undefined) ||
+              matchedPay.id;
+            let record = this.recordsById.get(effectiveRegId);
+            if (!record) {
+              record = this.createFallbackRecordFromExternal({
+                registrationId: effectiveRegId,
+                fullName: notes.full_name || params.fullName || 'GrowX Member',
+                email: notes.email || matchedPay.email || cleanEmail,
+                whatsappRaw:
+                  notes.whatsapp_e164 || matchedPay.contact || cleanPhone10,
+                studentsInFamily: notes.students_in_family || '1',
+                userType: notes.user_type || 'student',
+                orderId: matchedPay.order_id || null,
+                paymentId: matchedPay.id,
+                customerId: matchedPay.customer_id || null,
+              });
+            }
+            const welcomeMember = this.activateRecord(record, {
+              paymentId: matchedPay.id,
+              orderId: matchedPay.order_id || record.razorpay_order_id,
+              customerId: matchedPay.customer_id || record.razorpay_customer_id,
+              thankYouTokenSecret: deps.thankYouTokenSecret,
+            });
+            return { record, welcome_member: welcomeMember };
+          }
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Authoritative "Already Paid? Verify & Continue" check across:
+   * 1. Durable server state (RAM + disk),
+   * 2. Live Razorpay Subscriptions, Invoices & Captured Payments API,
+   * 3. Supabase `families` table (to check if Detailed Family Profile is already completed).
+   * Unpaid users are strictly rejected and cannot bypass payment.
+   */
+  async verifyExistingPaidMember(
+    input: {
+      email?: string;
+      whatsapp_number?: string;
+      country_code?: string;
+      registration_id?: string;
+      subscription_id?: string;
+      full_name?: string;
+    },
+    deps: {
+      razorpayKeyId?: string;
+      razorpayKeySecret?: string;
+      thankYouTokenSecret?: string;
+      supabaseConfig?: SupabaseConfig;
+      fetchFn?: typeof fetch;
+    } = {},
+  ): Promise<ReverifyPaidMemberResult> {
+    const cleanRegId = input.registration_id?.trim() || '';
+    const cleanSubId = input.subscription_id?.trim() || '';
+    const pendingRecord =
+      (cleanRegId ? this.recordsById.get(cleanRegId) : undefined) ||
+      (cleanSubId && this.subscriptionToRegId.get(cleanSubId)
+        ? this.recordsById.get(this.subscriptionToRegId.get(cleanSubId)!)
+        : undefined);
+
+    const cleanEmail = (
+      input.email?.trim() ||
+      pendingRecord?.data.email ||
+      ''
+    ).toLowerCase();
+    const cleanPhone10 = normalizePhone10(
+      input.whatsapp_number ||
+        pendingRecord?.data.whatsapp_number ||
+        pendingRecord?.data.whatsapp_e164 ||
+        '',
+    );
+    const emailLooksValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail);
+
+    if (!cleanRegId && !cleanSubId && (!emailLooksValid || cleanPhone10.length !== 10)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        already_member: false,
+        membership_active: false,
+        profile_completed: false,
+        thank_you_token: null,
+        redirect_url: null,
+        message:
+          'Verify karne ke liye apna registered Email aur 10-digit WhatsApp number enter karein.',
+      };
+    }
+
+    let activeRecord: RegistrationRecord | undefined;
+    let welcomeMember: WelcomeMemberDetails | undefined;
+
+    // 1. Check local active record by registration/subscription ID or verified Email + WhatsApp
+    if (
+      pendingRecord &&
+      pendingRecord.membership_active &&
+      pendingRecord.payment_status === 'active'
+    ) {
+      activeRecord = pendingRecord;
+    }
+    if (!activeRecord && emailLooksValid && cleanPhone10.length === 10) {
+      activeRecord = this.findLocalActiveRecordByIdentity(cleanEmail, cleanPhone10);
+    }
+
+    // 2. Reconcile directly against Razorpay live Subscriptions, Invoices & Captured Payments
+    if (!activeRecord) {
+      const reconciled = await this.reconcilePaidMemberFromRazorpay(
+        {
+          registrationId: cleanRegId || undefined,
+          subscriptionId:
+            cleanSubId || pendingRecord?.razorpay_subscription_id || undefined,
+          email: emailLooksValid ? cleanEmail : undefined,
+          whatsappRaw: cleanPhone10.length === 10 ? cleanPhone10 : undefined,
+          fullName: input.full_name || pendingRecord?.data.full_name,
+        },
+        deps,
+      );
+      if (reconciled) {
+        activeRecord = reconciled.record;
+        welcomeMember = reconciled.welcome_member;
+      }
+    }
+
+    if (
+      !activeRecord ||
+      !activeRecord.membership_active ||
+      activeRecord.payment_status !== 'active'
+    ) {
+      return {
+        ok: false,
+        statusCode: 404,
+        already_member: false,
+        membership_active: false,
+        profile_completed: false,
+        registration_id: pendingRecord?.registration_id,
+        payment_status: pendingRecord?.payment_status ?? 'pending_payment',
+        thank_you_token: null,
+        redirect_url: null,
+        message:
+          'Aapki verified payment abhi confirm nahi hui hai. Agar payment deduct ho chuki hai toh 1 minute baad dobara try karein, warna aage badhne ke liye payment complete karein.',
+      };
+    }
+
+    if (!activeRecord.thank_you_token) {
+      activeRecord.thank_you_token = createSignedThankYouToken(
+        activeRecord.registration_id,
+        deps.thankYouTokenSecret,
+        Date.now(),
+        this.buildThankYouClaims(activeRecord),
+      );
+      this.persistToDisk();
+    }
+
+    let profileCompleted = false;
+    if (isSupabaseConfigured(deps.supabaseConfig)) {
+      const profileCheck = await findCompletedFamilyProfileInSupabase(
+        {
+          email: activeRecord.data.email || cleanEmail,
+          whatsapp10: activeRecord.data.whatsapp_number || cleanPhone10,
+        },
+        { config: deps.supabaseConfig, fetchFn: deps.fetchFn },
+      );
+      profileCompleted = profileCheck.completed;
+    }
+
+    const redirectUrl = `/thank-you?token=${encodeURIComponent(activeRecord.thank_you_token)}`;
+    return {
+      ok: true,
+      statusCode: 200,
+      already_member: true,
+      membership_active: true,
+      profile_completed: profileCompleted,
+      registration_id: activeRecord.registration_id,
+      member_id: activeRecord.member_id,
+      full_name: activeRecord.data.full_name,
+      payment_status: 'active',
+      thank_you_token: activeRecord.thank_you_token,
+      redirect_url: redirectUrl,
+      welcome_member: welcomeMember,
+      message: profileCompleted
+        ? 'You are already a GrowX Member! Aapki payment aur Detailed Family Profile dono complete hain — dobara pay karne ki zaroorat nahi hai.'
+        : 'Payment verified! You are already a GrowX Member — ab aap bina dobara pay kiye aage continue kar sakte hain.',
+    };
+  }
+
   /**
    * Authoritative registration payment status check used for live status polling
    * and recovery after UPI / mobile checkout redirects.
@@ -1800,6 +2372,8 @@ export class RegistrationService {
     params: {
       registrationId?: string;
       subscriptionId?: string;
+      email?: string;
+      whatsapp?: string;
       syncWithRazorpay?: boolean;
     },
     deps: {
@@ -1824,51 +2398,65 @@ export class RegistrationService {
     const effectiveRegId = cleanRegId || mappedRegId || '';
     const record = effectiveRegId ? this.recordsById.get(effectiveRegId) : undefined;
 
-    if (record && record.membership_active && record.payment_status === 'active') {
-      if (!record.thank_you_token) {
-        record.thank_you_token = createSignedThankYouToken(
-          record.registration_id,
+    const hintEmail = params.email?.trim() || record?.data.email;
+    const hintWhatsapp =
+      params.whatsapp?.trim() ||
+      record?.data.whatsapp_number ||
+      record?.data.whatsapp_e164;
+
+    const activeRecord =
+      record && record.membership_active && record.payment_status === 'active'
+        ? record
+        : this.findLocalActiveRecordByIdentity(hintEmail, hintWhatsapp);
+
+    if (activeRecord && activeRecord.membership_active && activeRecord.payment_status === 'active') {
+      if (!activeRecord.thank_you_token) {
+        activeRecord.thank_you_token = createSignedThankYouToken(
+          activeRecord.registration_id,
           deps.thankYouTokenSecret,
           Date.now(),
-          this.buildThankYouClaims(record),
+          this.buildThankYouClaims(activeRecord),
         );
         this.persistToDisk();
       }
       return {
         found: true,
-        registration_id: record.registration_id,
+        registration_id: activeRecord.registration_id,
         payment_status: 'active',
         membership_active: true,
-        member_id: record.member_id,
-        thank_you_token: record.thank_you_token,
-        redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token)}`,
+        member_id: activeRecord.member_id,
+        thank_you_token: activeRecord.thank_you_token,
+        redirect_url: `/thank-you?token=${encodeURIComponent(activeRecord.thank_you_token)}`,
       };
     }
 
     const subIdToQuery = record?.razorpay_subscription_id || cleanSubId;
     if (
       params.syncWithRazorpay &&
-      subIdToQuery &&
-      /^sub_[A-Za-z0-9]+$/.test(subIdToQuery) &&
       deps.razorpayKeyId?.trim() &&
-      deps.razorpayKeySecret?.trim()
+      deps.razorpayKeySecret?.trim() &&
+      (Boolean(subIdToQuery && /^sub_[A-Za-z0-9]+$/.test(subIdToQuery)) ||
+        Boolean(hintEmail && normalizePhone10(hintWhatsapp).length === 10))
     ) {
-      const reconciled = await this.verifyRazorpayPaymentCallbackAsync(
+      const reconciled = await this.reconcilePaidMemberFromRazorpay(
         {
-          registration_id: effectiveRegId || undefined,
-          razorpay_subscription_id: subIdToQuery,
+          registrationId: effectiveRegId || undefined,
+          subscriptionId: subIdToQuery || undefined,
+          email: hintEmail,
+          whatsappRaw: hintWhatsapp,
+          fullName: record?.data.full_name,
         },
         deps,
       );
-      if (reconciled.ok && reconciled.thank_you_token && reconciled.redirect_url) {
+      if (reconciled?.record.thank_you_token) {
         return {
           found: true,
-          registration_id: reconciled.welcome_member?.registration_id || effectiveRegId,
+          registration_id: reconciled.record.registration_id,
           payment_status: 'active',
           membership_active: true,
-          member_id: reconciled.welcome_member?.member_id || null,
-          thank_you_token: reconciled.thank_you_token,
-          redirect_url: reconciled.redirect_url,
+          member_id: reconciled.record.member_id,
+          thank_you_token: reconciled.record.thank_you_token,
+          redirect_url: `/thank-you?token=${encodeURIComponent(reconciled.record.thank_you_token)}`,
           welcome_member: reconciled.welcome_member,
         };
       }

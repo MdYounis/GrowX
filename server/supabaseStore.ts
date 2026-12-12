@@ -255,3 +255,82 @@ export async function recordIntegrationOutboxInSupabase(
     },
   );
 }
+
+/**
+ * Checks the live Supabase `families` table to see whether a member has already
+ * submitted the Detailed Family & Student Profile Form (matched by email or 10-digit WhatsApp).
+ */
+export async function findCompletedFamilyProfileInSupabase(
+  params: { email?: string; whatsapp10?: string },
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<{
+  completed: boolean;
+  family_code?: string | null;
+  registered_name?: string | null;
+  payment_id?: string | null;
+}> {
+  const config = deps?.config ?? getSupabaseConfigFromEnv();
+  if (!isSupabaseConfigured(config)) {
+    return { completed: false };
+  }
+
+  const cleanEmail = params.email?.trim().toLowerCase() || '';
+  const cleanPhone = (params.whatsapp10 || '').replace(/\D/g, '').slice(-10);
+  if (!cleanEmail && cleanPhone.length !== 10) {
+    return { completed: false };
+  }
+
+  const client = createSupabaseAdminClient(config, deps?.fetchFn);
+  if (!client) return { completed: false };
+
+  try {
+    if (cleanEmail) {
+      const { data } = await client
+        .from('families')
+        .select('family_code, registered_name, payment_id')
+        .ilike('registered_email', cleanEmail)
+        .limit(1);
+      if (data && data.length > 0) {
+        const row = data[0] as {
+          family_code?: string | null;
+          registered_name?: string | null;
+          payment_id?: string | null;
+        };
+        return {
+          completed: true,
+          family_code: row.family_code ?? null,
+          registered_name: row.registered_name ?? null,
+          payment_id: row.payment_id ?? null,
+        };
+      }
+    }
+
+    if (cleanPhone.length === 10) {
+      const { data } = await client
+        .from('families')
+        .select('family_code, registered_name, payment_id')
+        .or(
+          `registered_whatsapp.eq.${cleanPhone},registered_whatsapp.eq.+91${cleanPhone},registered_whatsapp.eq.91${cleanPhone}`,
+        )
+        .limit(1);
+      if (data && data.length > 0) {
+        const row = data[0] as {
+          family_code?: string | null;
+          registered_name?: string | null;
+          payment_id?: string | null;
+        };
+        return {
+          completed: true,
+          family_code: row.family_code ?? null,
+          registered_name: row.registered_name ?? null,
+          payment_id: row.payment_id ?? null,
+        };
+      }
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return { completed: false };
+}
+
