@@ -1,16 +1,35 @@
 import nodemailer from 'nodemailer';
 
+/**
+ * GrowX Welcome & Notification Delivery Service.
+ *
+ * Approved Architecture Rules (Part 2, Part 3 Step 9, Part 8):
+ * - Primary channel: WhatsApp Business API (via Make.com or Meta Cloud API adapter)
+ *   using APPROVED templates ONLY and ONLY to consenting primary recipients.
+ * - NEVER message alternate contacts automatically.
+ * - Email and SMS MUST remain DISABLED by default (`disabled` status) unless explicitly
+ *   activated in a future phase via `ENABLE_EMAIL_NOTIFICATIONS=true` / `ENABLE_SMS_NOTIFICATIONS=true`.
+ */
+
 export interface WelcomeMemberDetails {
   registration_id: string;
+  member_id?: string;
   full_name: string;
   email: string;
   whatsapp_number: string;
   whatsapp_e164?: string;
   payment_id?: string | null;
+  profile_token?: string | null;
+  whatsapp_consent_granted?: boolean;
+  is_alternate_contact?: boolean;
 }
 
 export interface WelcomeNotificationConfig {
   appUrl?: string;
+  /** Future integration flag — MUST default to false per GrowX approved architecture */
+  emailEnabled?: boolean;
+  /** Future integration flag — MUST default to false per GrowX approved architecture */
+  smsEnabled?: boolean;
   smtpHost?: string;
   smtpPort?: string | number;
   smtpUser?: string;
@@ -20,14 +39,24 @@ export interface WelcomeNotificationConfig {
   whatsappPhoneNumberId?: string;
   whatsappTemplateName?: string;
   whatsappTemplateLang?: string;
+  /** Enforce approved WhatsApp template usage (defaults to true) */
+  requireApprovedWhatsappTemplate?: boolean;
 }
 
-export type ChannelDeliveryStatus = 'sent' | 'not_configured' | 'failed';
+export type ChannelDeliveryStatus =
+  | 'sent'
+  | 'not_configured'
+  | 'failed'
+  | 'disabled'
+  | 'blocked_no_consent'
+  | 'blocked_alternate_contact'
+  | 'blocked_template_required';
 
 export interface WelcomeNotificationResult {
   profile_url: string;
-  email: ChannelDeliveryStatus;
   whatsapp: ChannelDeliveryStatus;
+  email: ChannelDeliveryStatus;
+  sms: ChannelDeliveryStatus;
 }
 
 export interface WelcomeNotificationDeps {
@@ -123,20 +152,29 @@ export function buildWelcomeProfileUrl(
   if (member.email?.trim()) params.set('email', member.email.trim());
   const paymentRef = member.payment_id?.trim() || member.registration_id?.trim();
   if (paymentRef) params.set('payment_id', paymentRef);
+  if (member.member_id?.trim()) params.set('member_id', member.member_id.trim());
+  if (member.profile_token?.trim()) {
+    params.set('profile_token', member.profile_token.trim());
+  }
 
   const query = params.toString();
   return query ? `${origin}/family-profile?${query}` : `${origin}/family-profile`;
 }
 
+/**
+ * Future-compatible email content builder (Email channel remains DISABLED until explicitly enabled).
+ */
 export function buildWelcomeEmailContent(
   member: WelcomeMemberDetails,
   profileUrl: string,
 ): { subject: string; text: string; html: string } {
   const safeNameText = sanitizeHeaderText(member.full_name || 'Member', 100);
   const safeNameHtml = escapeHtml(safeNameText);
+  const memberDisplayId = member.member_id || member.registration_id || 'Active';
   const safeRegRef = escapeHtml(
-    sanitizeHeaderText(member.payment_id || member.registration_id || 'Active', 80),
+    sanitizeHeaderText(member.payment_id || memberDisplayId, 80),
   );
+  const safeMemberIdHtml = escapeHtml(sanitizeHeaderText(memberDisplayId, 80));
   const safeUrlHtml = escapeHtml(profileUrl);
 
   const subject = sanitizeHeaderText(
@@ -148,18 +186,14 @@ export function buildWelcomeEmailContent(
     `Namaste ${safeNameText},`,
     '',
     'Welcome to GrowX by Wavorz Services! Aapki GrowX Membership (₹99/month) successfully activate ho gayi hai.',
+    `Member ID: ${memberDisplayId}`,
     `Payment / Reference ID: ${member.payment_id || member.registration_id}`,
     '',
-    'Aakhri zaroori step: Apna Family & Student Profile Form complete karein taaki hum aapko aapki education, location aur interests ke hisaab se scholarships, internships, free courses aur giveaways ke personalised updates bhej sakein.',
+    'Next Step: Apna Family & Student Profile Form complete karein taaki hum aapko aapki education, location aur interests ke hisaab se personalised updates bhej sakein.',
     '',
     `Complete Your Profile Now: ${profileUrl}`,
     '',
-    '(Agar payment ke baad aapka browser ya internet band ho gaya tha, toh aap is link par click karke kabhi bhi apna profile complete kar sakte hain.)',
-    '',
-    'Kisi bhi madad ke liye humein email karein: support@wavorzservices.com',
-    '',
     'Team GrowX by Wavorz Services',
-    'Learn • Apply • Earn • Grow',
   ].join('\n');
 
   const html = `<!doctype html>
@@ -184,14 +218,12 @@ export function buildWelcomeEmailContent(
               <td style="padding:28px 24px;">
                 <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#2D1B69;">Welcome to GrowX, ${safeNameHtml}!</h1>
                 <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#3B2F5C;">
-                  Aapki <strong>GrowX Membership (₹99/month)</strong> successfully activate ho gayi hai. Humein khushi hai ki aap aur aapki family GrowX ke saath judi hain!
+                  Aapki <strong>GrowX Membership (₹99/month)</strong> successfully activate ho gayi hai.
                 </p>
                 <div style="background-color:#F5F3FF;border:1px solid #DDD6FE;border-radius:12px;padding:14px 16px;margin:0 0 22px;font-size:14px;color:#2D1B69;">
-                  <strong>Reference / Payment ID:</strong> <span style="font-family:monospace;">${safeRegRef}</span>
+                  <div><strong>Member ID:</strong> <span style="font-family:monospace;">${safeMemberIdHtml}</span></div>
+                  <div><strong>Payment / Reference ID:</strong> <span style="font-family:monospace;">${safeRegRef}</span></div>
                 </div>
-                <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:#3B2F5C;">
-                  <strong>Aakhri zaroori step:</strong> Neeche diye gaye button par click karke apna <strong>Family &amp; Student Profile Form</strong> complete karein, taaki hum aapko aapki class/course, city aur interests ke hisaab se verified scholarships, internships, free courses aur giveaways ke updates bhej sakein.
-                </p>
                 <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px auto;">
                   <tr>
                     <td align="center" style="border-radius:999px;background-color:#6D28D9;">
@@ -201,16 +233,6 @@ export function buildWelcomeEmailContent(
                     </td>
                   </tr>
                 </table>
-                <p style="margin:0 0 12px;font-size:13px;line-height:1.6;color:#5B4E7A;">
-                  Agar payment ke baad aapka browser ya internet disconnect ho gaya tha, toh koi tension nahi—aap is link par click karke kabhi bhi apna profile bhar sakte hain:
-                </p>
-                <p style="margin:0 0 22px;font-size:12px;line-height:1.5;word-break:break-all;">
-                  <a href="${safeUrlHtml}" style="color:#6D28D9;">${safeUrlHtml}</a>
-                </p>
-                <hr style="border:none;border-top:1px solid #EDE9FE;margin:20px 0;" />
-                <p style="margin:0;font-size:13px;line-height:1.6;color:#5B4E7A;">
-                  Kisi bhi help ke liye humein email karein: <a href="mailto:support@wavorzservices.com" style="color:#6D28D9;font-weight:600;">support@wavorzservices.com</a>
-                </p>
               </td>
             </tr>
           </table>
@@ -223,6 +245,12 @@ export function buildWelcomeEmailContent(
   return { subject, text, html };
 }
 
+/**
+ * Builds the approved WhatsApp Business API template message payload containing:
+ * - Welcome to GrowX & member name
+ * - Confirmed Member ID
+ * - Next-step Profile Completion URL
+ */
 export function buildWelcomeWhatsAppPayload(
   toDigits: string,
   member: WelcomeMemberDetails,
@@ -233,6 +261,10 @@ export function buildWelcomeWhatsAppPayload(
   >,
 ): Record<string, unknown> {
   const memberName = sanitizeHeaderText(member.full_name || 'Member', 80);
+  const memberIdText = sanitizeHeaderText(
+    member.member_id || member.registration_id || 'GRX-MEMBER',
+    64,
+  );
   const templateName = config.whatsappTemplateName?.trim();
   const templateLang = config.whatsappTemplateLang?.trim() || 'en';
 
@@ -250,6 +282,7 @@ export function buildWelcomeWhatsAppPayload(
             type: 'body',
             parameters: [
               { type: 'text', text: memberName },
+              { type: 'text', text: memberIdText },
               { type: 'text', text: profileUrl },
             ],
           },
@@ -266,13 +299,12 @@ export function buildWelcomeWhatsAppPayload(
     text: {
       preview_url: true,
       body: [
-        `Namaste ${memberName}! 🎉`,
-        'Welcome to *GrowX by Wavorz Services* — aapki ₹99/month membership successfully activate ho gayi hai.',
+        `Namaste ${memberName}!`,
+        `Welcome to GrowX — aapki ₹99/month membership confirm ho gayi hai.`,
+        `Member ID: ${memberIdText}`,
         '',
-        'Personalised scholarships, internships, free courses aur giveaways paane ke liye apna *Student Profile Form* abhi complete karein:',
+        'Next Step: Apna Family & Student Profile complete karein:',
         profileUrl,
-        '',
-        'Help ke liye: support@wavorzservices.com',
       ].join('\n'),
     },
   };
@@ -313,8 +345,9 @@ async function defaultSendMail(options: {
 }
 
 /**
- * Dispatches automated Welcome Email (SMTP) and Welcome WhatsApp (Meta Cloud API)
- * exclusively after verified payment confirmation. Never throws and never blocks checkout.
+ * Dispatches Welcome Confirmation exclusively after verified payment confirmation.
+ * - WhatsApp: Primary channel (approved template + explicit consent + never alternate contacts).
+ * - Email & SMS: Strictly DISABLED by default per approved GrowX architecture.
  */
 export async function sendWelcomeNotifications(
   member: WelcomeMemberDetails,
@@ -325,7 +358,12 @@ export async function sendWelcomeNotifications(
   const fetchImpl = deps.fetchFn ?? fetch;
   const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
 
+  // Email MUST remain disabled unless explicitly enabled for a future phase
   const emailPromise = (async (): Promise<ChannelDeliveryStatus> => {
+    if (config.emailEnabled !== true) {
+      return 'disabled';
+    }
+
     const smtpHost = config.smtpHost?.trim();
     const smtpUser = config.smtpUser?.trim();
     const smtpPass = config.smtpPass?.trim();
@@ -372,7 +410,18 @@ export async function sendWelcomeNotifications(
     }
   })();
 
+  // SMS MUST remain disabled per approved GrowX architecture
+  const smsStatus: ChannelDeliveryStatus =
+    config.smsEnabled === true ? 'not_configured' : 'disabled';
+
   const whatsappPromise = (async (): Promise<ChannelDeliveryStatus> => {
+    if (member.is_alternate_contact === true) {
+      return 'blocked_alternate_contact';
+    }
+    if (member.whatsapp_consent_granted === false) {
+      return 'blocked_no_consent';
+    }
+
     const apiToken = config.whatsappApiToken?.trim();
     const phoneNumberId = config.whatsappPhoneNumberId?.trim();
     const toDigits = normalizeWhatsAppDigits(
@@ -380,8 +429,18 @@ export async function sendWelcomeNotifications(
       member.whatsapp_number,
     );
 
-    if (!apiToken || !phoneNumberId || !/^\d{5,30}$/.test(phoneNumberId) || !toDigits) {
+    if (
+      !apiToken ||
+      !phoneNumberId ||
+      !/^\d{5,30}$/.test(phoneNumberId) ||
+      !toDigits
+    ) {
       return 'not_configured';
+    }
+
+    const requireTemplate = config.requireApprovedWhatsappTemplate !== false;
+    if (requireTemplate && !config.whatsappTemplateName?.trim()) {
+      return 'blocked_template_required';
     }
 
     try {
@@ -422,14 +481,18 @@ export async function sendWelcomeNotifications(
   const [email, whatsapp] = await Promise.all([emailPromise, whatsappPromise]);
   return {
     profile_url: profileUrl,
-    email,
     whatsapp,
+    email,
+    sms: smsStatus,
   };
 }
 
 export function getWelcomeNotificationConfigFromEnv(): WelcomeNotificationConfig {
   return {
     appUrl: process.env.APP_URL,
+    // Strictly disabled by default per GrowX Master Spec
+    emailEnabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
+    smsEnabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
     smtpHost: process.env.EMAIL_SMTP_HOST,
     smtpPort: process.env.EMAIL_SMTP_PORT,
     smtpUser: process.env.EMAIL_SMTP_USER,
@@ -439,5 +502,6 @@ export function getWelcomeNotificationConfigFromEnv(): WelcomeNotificationConfig
     whatsappPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
     whatsappTemplateName: process.env.WHATSAPP_WELCOME_TEMPLATE_NAME,
     whatsappTemplateLang: process.env.WHATSAPP_WELCOME_TEMPLATE_LANG,
+    requireApprovedWhatsappTemplate: true,
   };
 }

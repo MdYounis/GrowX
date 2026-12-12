@@ -19,6 +19,7 @@ import {
   TermsAndConditionsPage,
 } from './components/PrivacyAndTermsPages';
 import { FamilyProfileFormPage } from './components/StudentProfileForm';
+import { pushPermittedAdEvent } from './utils/adTracking';
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
@@ -74,6 +75,7 @@ export default function App() {
 
     if (pathname === '/') {
       document.title = HOME_TITLE;
+      pushPermittedAdEvent('growx_landing_page_view', { page_path: '/' });
     }
 
     let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -204,8 +206,12 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
     if (document.activeElement instanceof HTMLElement) {
       triggerElementRef.current = document.activeElement;
     }
+    pushPermittedAdEvent('growx_join_now_click', {
+      page_path: currentPath,
+      cta_source: 'join_growx_button',
+    });
     setRegistrationOpen(true);
-  }, []);
+  }, [currentPath]);
 
   const handleCloseRegistration = useCallback(() => {
     setRegistrationOpen(false);

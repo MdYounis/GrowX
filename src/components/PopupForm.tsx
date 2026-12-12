@@ -27,6 +27,7 @@ import {
   type UserType,
 } from '../utils/popupFormValidation';
 import { isSafeHttpUrl } from '../utils/safeLinkHelper';
+import { pushPermittedAdEvent } from '../utils/adTracking';
 import {
   AccentRaysIcon,
   CheckSpeechBubbleIcon,
@@ -340,13 +341,31 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
       setPaymentMessage('');
       setSubmittedRecord(summary);
 
+      pushPermittedAdEvent('growx_signup_submitted', {
+        user_type: draft.user_type,
+        students_bucket: draft.students_in_family,
+        currency: 'INR',
+        value: 99,
+        plan_code: 'GROWX_MONTHLY_99',
+      });
+
       onResetDraft();
       idempotencyKeyRef.current = createIdempotencyKey();
 
       // Prefer Razorpay Standard Checkout modal when server created an order/subscription
       if (summary.razorpay_checkout) {
+        pushPermittedAdEvent('growx_checkout_initiated', {
+          currency: 'INR',
+          value: 99,
+          plan_code: 'GROWX_MONTHLY_99',
+        });
         await launchRazorpayCheckout(summary);
       } else if (safeCheckoutUrl) {
+        pushPermittedAdEvent('growx_checkout_initiated', {
+          currency: 'INR',
+          value: 99,
+          plan_code: 'GROWX_MONTHLY_99',
+        });
         window.setTimeout(() => {
           window.location.assign(safeCheckoutUrl);
         }, 900);

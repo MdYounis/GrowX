@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { SITE_CONFIG } from '../config/websiteSettings';
+import { pushPermittedAdEvent } from '../utils/adTracking';
 
 interface ThankYouBenefitItem {
   id: 'alerts' | 'resources' | 'giveaways' | 'reminders';
@@ -204,6 +205,14 @@ export const ThankYouPage: React.FC = () => {
               registrationId: body.registration_id,
               profileFormUrl: candidatePath,
             });
+            if (!previewRequested) {
+              pushPermittedAdEvent('growx_membership_verified', {
+                currency: 'INR',
+                value: 99,
+                plan_code: 'GROWX_MONTHLY_99',
+                verified: true,
+              });
+            }
           } else {
             setVerification({
               status: 'unverified',

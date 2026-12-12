@@ -377,49 +377,36 @@ export const FamilyProfileFormPage: React.FC = () => {
 
     try {
       const payload = buildFamilySheetPayload(draft);
-      let familyId = '';
-      let syncedToGoogleSheets = false;
+      const urlParams =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search)
+          : new URLSearchParams();
+      const profileToken = urlParams.get('profile_token')?.trim() || '';
+      const memberIdParam = urlParams.get('member_id')?.trim() || '';
 
-      if (SITE_CONFIG.googleSheetsWebAppUrl) {
-        const gsRes = await fetch(SITE_CONFIG.googleSheetsWebAppUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(payload),
-        });
-        const gsJson = (await gsRes.json()) as {
-          success?: boolean;
-          familyId?: string;
-          message?: string;
-        };
-        if (!gsRes.ok || !gsJson.success || !gsJson.familyId) {
-          throw new Error(
-            gsJson.message ||
-              'Google Sheet mein data save karte waqt samasya aayi. Kripya dobara try karein.',
-          );
-        }
-        familyId = gsJson.familyId;
-        syncedToGoogleSheets = true;
-      } else {
-        const apiRes = await fetch('/api/family-profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const apiJson = (await apiRes.json()) as {
-          success?: boolean;
-          familyId?: string;
-          syncedToGoogleSheets?: boolean;
-          message?: string;
-        };
-        if (!apiRes.ok || !apiJson.success || !apiJson.familyId) {
-          throw new Error(
-            apiJson.message ||
-              'Profile save karne mein error aaya. Kripya dobara try karein.',
-          );
-        }
-        familyId = apiJson.familyId;
-        syncedToGoogleSheets = Boolean(apiJson.syncedToGoogleSheets);
+      const apiRes = await fetch('/api/family-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          ...(profileToken ? { profile_token: profileToken } : {}),
+          ...(memberIdParam ? { member_id: memberIdParam } : {}),
+        }),
+      });
+      const apiJson = (await apiRes.json()) as {
+        success?: boolean;
+        familyId?: string;
+        syncedToGoogleSheets?: boolean;
+        message?: string;
+      };
+      if (!apiRes.ok || !apiJson.success || !apiJson.familyId) {
+        throw new Error(
+          apiJson.message ||
+            'Profile save karne mein error aaya. Kripya dobara try karein.',
+        );
       }
+      const familyId = apiJson.familyId;
+      const syncedToGoogleSheets = Boolean(apiJson.syncedToGoogleSheets);
 
       try {
         window.localStorage.removeItem(DRAFT_STORAGE_KEY);

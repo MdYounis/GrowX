@@ -11,25 +11,28 @@ import { RegistrationService } from './popupFormAndRazorpayBackend';
 
 const sampleMember: WelcomeMemberDetails = {
   registration_id: 'GX-ABCD1234',
+  member_id: 'GRX-MEM-00001',
   full_name: 'Aarav <script>alert(1)</script> Sharma',
   email: 'aarav@example.com',
   whatsapp_number: '9858960633',
   whatsapp_e164: '+919858960633',
   payment_id: 'pay_GrowX9901',
+  whatsapp_consent_granted: true,
 };
 
-test('buildWelcomeProfileUrl builds pre-filled profile link and rejects unsafe APP_URL protocols', () => {
+test('buildWelcomeProfileUrl builds pre-filled profile link with member_id and rejects unsafe APP_URL protocols', () => {
   const safeUrl = buildWelcomeProfileUrl('https://wavorzservices.com/', sampleMember);
   assert.ok(safeUrl.startsWith('https://wavorzservices.com/family-profile?'));
   assert.ok(safeUrl.includes('whatsapp=9858960633'));
   assert.ok(safeUrl.includes('email=aarav%40example.com'));
   assert.ok(safeUrl.includes('payment_id=pay_GrowX9901'));
+  assert.ok(safeUrl.includes('member_id=GRX-MEM-00001'));
 
   const fallbackUrl = buildWelcomeProfileUrl('javascript:alert(1)', sampleMember);
   assert.ok(fallbackUrl.startsWith('https://wavorzservices.com/family-profile?'));
 });
 
-test('buildWelcomeEmailContent escapes HTML tags and sanitizes headers', () => {
+test('buildWelcomeEmailContent escapes HTML tags and sanitizes headers (future-compatible email builder)', () => {
   const url = buildWelcomeProfileUrl('https://wavorzservices.com', sampleMember);
   const content = buildWelcomeEmailContent(
     {
@@ -43,7 +46,7 @@ test('buildWelcomeEmailContent escapes HTML tags and sanitizes headers', () => {
   assert.equal(content.subject.includes('\n'), false);
   assert.equal(content.html.includes('<b>Sharma</b>'), false);
   assert.ok(content.html.includes('&lt;b&gt;Sharma&lt;/b&gt;'));
-  assert.ok(content.html.includes('Complete Your Student Profile Now'));
+  assert.ok(content.html.includes('GRX-MEM-00001'));
   assert.ok(content.text.includes('https://wavorzservices.com/family-profile?'));
 });
 
@@ -54,60 +57,59 @@ test('normalizeWhatsAppDigits converts Indian 10-digit and E.164 numbers to Clou
   assert.equal(normalizeWhatsAppDigits('123'), '');
 });
 
-test('sendWelcomeNotifications returns not_configured cleanly when SMTP and WhatsApp are unset', async () => {
-  const res = await sendWelcomeNotifications(sampleMember, {});
-  assert.equal(res.email, 'not_configured');
-  assert.equal(res.whatsapp, 'not_configured');
-  assert.ok(res.profile_url.startsWith('https://wavorzservices.com/family-profile?'));
-});
-
-test('sendWelcomeNotifications sends Welcome Email and Meta WhatsApp message (text and template modes)', async () => {
-  const capturedMails: Array<Record<string, unknown>> = [];
-  let capturedWaUrl = '';
-  let capturedWaBody = '';
-
-  const result = await sendWelcomeNotifications(
+test('Email and SMS remain strictly DISABLED by default even when SMTP vars exist', async () => {
+  let mailCalled = false;
+  const res = await sendWelcomeNotifications(
     sampleMember,
     {
-      appUrl: 'https://wavorzservices.com',
       smtpHost: 'smtp.hostinger.com',
-      smtpPort: 465,
       smtpUser: 'support@wavorzservices.com',
-      smtpPass: 'smtp-secret-pass',
-      whatsappApiToken: 'wa-meta-token',
-      whatsappPhoneNumberId: '123456789012345',
+      smtpPass: 'secret',
     },
     {
-      sendMailFn: async (opts) => {
-        capturedMails.push(opts);
-      },
-      fetchFn: async (url, init) => {
-        capturedWaUrl = String(url);
-        capturedWaBody = String(init?.body || '');
-        return new Response(JSON.stringify({ messages: [{ id: 'wamid.1' }] }), {
-          status: 200,
-        });
+      sendMailFn: async () => {
+        mailCalled = true;
       },
     },
   );
+  assert.equal(res.email, 'disabled');
+  assert.equal(res.sms, 'disabled');
+  assert.equal(res.whatsapp, 'not_configured');
+  assert.equal(mailCalled, false);
+});
 
-  assert.equal(result.email, 'sent');
-  assert.equal(result.whatsapp, 'sent');
-  assert.equal(capturedMails.length, 1);
-  assert.equal(capturedMails[0].host, 'smtp.hostinger.com');
-  assert.equal(capturedMails[0].port, 465);
-  assert.equal(capturedMails[0].secure, true);
-  assert.equal(capturedMails[0].to, 'aarav@example.com');
-  assert.equal(
-    capturedWaUrl,
-    'https://graph.facebook.com/v21.0/123456789012345/messages',
+test('WhatsApp enforces approved template, explicit consent, and blocks alternate contacts', async () => {
+  // 1. Alternate contact MUST be blocked
+  const altRes = await sendWelcomeNotifications(
+    { ...sampleMember, is_alternate_contact: true },
+    {
+      whatsappApiToken: 'wa-meta-token',
+      whatsappPhoneNumberId: '123456789012345',
+      whatsappTemplateName: 'growx_welcome_confirmation',
+    },
   );
-  const waJson = JSON.parse(capturedWaBody);
-  assert.equal(waJson.to, '919858960633');
-  assert.equal(waJson.type, 'text');
-  assert.ok(String(waJson.text.body).includes('https://wavorzservices.com/family-profile?'));
+  assert.equal(altRes.whatsapp, 'blocked_alternate_contact');
 
-  // Template mode when WHATSAPP_WELCOME_TEMPLATE_NAME is configured
+  // 2. Missing consent MUST be blocked
+  const noConsentRes = await sendWelcomeNotifications(
+    { ...sampleMember, whatsapp_consent_granted: false },
+    {
+      whatsappApiToken: 'wa-meta-token',
+      whatsappPhoneNumberId: '123456789012345',
+      whatsappTemplateName: 'growx_welcome_confirmation',
+    },
+  );
+  assert.equal(noConsentRes.whatsapp, 'blocked_no_consent');
+
+  // 3. Missing approved template name MUST be blocked by default
+  const noTemplateRes = await sendWelcomeNotifications(sampleMember, {
+    whatsappApiToken: 'wa-meta-token',
+    whatsappPhoneNumberId: '123456789012345',
+  });
+  assert.equal(noTemplateRes.whatsapp, 'blocked_template_required');
+
+  // 4. Approved template sends name, Member ID, and profile URL while Email & SMS stay disabled
+  let capturedWaUrl = '';
   let capturedTemplateBody = '';
   const templateRes = await sendWelcomeNotifications(
     sampleMember,
@@ -115,11 +117,12 @@ test('sendWelcomeNotifications sends Welcome Email and Meta WhatsApp message (te
       appUrl: 'https://wavorzservices.com',
       whatsappApiToken: 'wa-meta-token',
       whatsappPhoneNumberId: '123456789012345',
-      whatsappTemplateName: 'growx_welcome_member',
+      whatsappTemplateName: 'growx_welcome_confirmation',
       whatsappTemplateLang: 'en',
     },
     {
-      fetchFn: async (_url, init) => {
+      fetchFn: async (url, init) => {
+        capturedWaUrl = String(url);
         capturedTemplateBody = String(init?.body || '');
         return new Response(JSON.stringify({ messages: [{ id: 'wamid.2' }] }), {
           status: 200,
@@ -129,13 +132,20 @@ test('sendWelcomeNotifications sends Welcome Email and Meta WhatsApp message (te
   );
 
   assert.equal(templateRes.whatsapp, 'sent');
+  assert.equal(templateRes.email, 'disabled');
+  assert.equal(templateRes.sms, 'disabled');
+  assert.equal(
+    capturedWaUrl,
+    'https://graph.facebook.com/v21.0/123456789012345/messages',
+  );
   const tmplJson = JSON.parse(capturedTemplateBody);
   assert.equal(tmplJson.type, 'template');
-  assert.equal(tmplJson.template.name, 'growx_welcome_member');
-  assert.equal(tmplJson.template.components[0].parameters.length, 2);
+  assert.equal(tmplJson.template.name, 'growx_welcome_confirmation');
+  assert.equal(tmplJson.template.components[0].parameters.length, 3);
+  assert.equal(tmplJson.template.components[0].parameters[1].text, 'GRX-MEM-00001');
 });
 
-test('RegistrationService deduplicates welcome dispatch across callback + webhook and supports post-restart webhook fallback', async () => {
+test('RegistrationService deduplicates welcome dispatch across callback + webhook and supports post-restart verified activation', async () => {
   const service = new RegistrationService();
   const created = await service.processRegistration({
     full_name: 'Sana Khan',
@@ -154,7 +164,7 @@ test('RegistrationService deduplicates welcome dispatch across callback + webhoo
   });
   assert.equal(failed.welcome_member, undefined);
 
-  // Verified activation yields welcome_member and claims dispatch exactly once
+  // Verified activation yields welcome_member with Member ID and claims dispatch exactly once
   const activated = service.handleVerifiedRazorpayEvent({
     event: 'subscription.activated',
     payload: {
@@ -162,13 +172,14 @@ test('RegistrationService deduplicates welcome dispatch across callback + webhoo
     },
   });
   assert.ok(activated.welcome_member);
+  assert.ok(activated.welcome_member?.member_id?.startsWith('GRX-MEM-'));
   assert.equal(service.claimWelcomeDispatch(activated.welcome_member!), true);
   assert.equal(service.claimWelcomeDispatch(activated.welcome_member!), false);
 
-  // Post-restart webhook (record not in memory) still returns welcome_member from verified Razorpay notes
+  // Post-restart verified webhook (subscription.activated) returns welcome_member from Razorpay notes
   const freshService = new RegistrationService();
   const afterRestart = freshService.handleVerifiedRazorpayEvent({
-    event: 'subscription.authenticated',
+    event: 'subscription.activated',
     payload: {
       subscription: {
         entity: {

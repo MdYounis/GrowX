@@ -6,6 +6,7 @@ import {
   RegistrationService,
   verifyRazorpaySubscriptionCallbackSignature,
   verifyRazorpayWebhookSignature,
+  verifySignedProfileToken,
 } from './popupFormAndRazorpayBackend';
 
 test('isAllowedOutboundWebhookUrl allows public HTTPS endpoints and blocks private/HTTP URLs', () => {
@@ -53,9 +54,11 @@ test('RegistrationService creates pending_payment record, prevents duplicates, a
   assert.equal(makeCallCount, 1);
 
   const parsedSent = JSON.parse(capturedBody);
-  assert.equal(parsedSent.sheet_name, 'Students');
-  assert.equal(parsedSent.payment_status, 'pending_payment');
-  assert.equal(parsedSent.marketing_consent, false);
+  assert.equal(parsedSent.scenario, 'scenario_1_lead_sync');
+  assert.equal(parsedSent.event_type, 'lead.created');
+  assert.equal(parsedSent.data.sheet_name, 'Leads');
+  assert.equal(parsedSent.data.payment_status, 'pending_payment');
+  assert.equal(parsedSent.data.marketing_consent, false);
 
   // Duplicate submission returns existing record without calling Make.com again
   const duplicate = await service.processRegistration(payload, {
@@ -431,7 +434,7 @@ test('Razorpay Subscription signature verifies payment_id|subscription_id with t
   assert.equal(service.getRecord(regId)?.membership_active, true);
   assert.equal(service.getRecord(regId)?.razorpay_subscription_id, 'sub_GrowXMonthly01');
 
-  // Webhook subscription.authenticated (UPI AutoPay mandate approval) also activates membership
+  // CRITICAL: Webhook subscription.authenticated (mandate only) MUST NOT activate membership!
   const second = await service.processRegistration({
     full_name: 'Aisha Bano',
     email: 'aisha@example.com',
@@ -441,10 +444,106 @@ test('Razorpay Subscription signature verifies payment_id|subscription_id with t
     user_type: 'student',
   });
   const secondRegId = second.record!.registration_id;
-  service.handleVerifiedRazorpayEvent({
-    event: 'subscription.authenticated',
-    payload: { subscription: { entity: { notes: { registration_id: secondRegId } } } },
-  });
+  const authOutcome = service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.authenticated',
+      created_at: 1_700_000_100,
+      payload: { subscription: { entity: { id: 'sub_aisha', notes: { registration_id: secondRegId } } } },
+    },
+    tokenSecret,
+    'evt_auth_001',
+  );
+  assert.equal(authOutcome.handled, true);
+  assert.equal(service.getRecord(secondRegId)?.membership_active, false);
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'authenticated');
+  assert.equal(service.getRecord(secondRegId)?.thank_you_token, null);
+
+  // Verified subscription.charged activates membership, generates Member ID + signed profile token
+  const chargedOutcome = service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.charged',
+      created_at: 1_700_000_200,
+      payload: {
+        subscription: { entity: { id: 'sub_aisha', customer_id: 'cust_aisha', notes: { registration_id: secondRegId } } },
+        payment: { entity: { id: 'pay_aisha_1' } },
+      },
+    },
+    tokenSecret,
+    'evt_charged_001',
+  );
+  assert.equal(chargedOutcome.handled, true);
   assert.equal(service.getRecord(secondRegId)?.membership_active, true);
   assert.equal(service.getRecord(secondRegId)?.payment_status, 'active');
+  assert.ok(chargedOutcome.member_id?.startsWith('GRX-MEM-'));
+  assert.ok(chargedOutcome.profile_token);
+  const tokenCheck = verifySignedProfileToken(chargedOutcome.profile_token!, tokenSecret);
+  assert.equal(tokenCheck.valid, true);
+  assert.equal(tokenCheck.memberId, chargedOutcome.member_id);
+
+  // Duplicate webhook replay with same event ID is safely ignored
+  const dupReplay = service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.charged',
+      created_at: 1_700_000_200,
+      payload: {
+        subscription: { entity: { id: 'sub_aisha', notes: { registration_id: secondRegId } } },
+        payment: { entity: { id: 'pay_aisha_1' } },
+      },
+    },
+    tokenSecret,
+    'evt_charged_001',
+  );
+  assert.equal(dupReplay.duplicate, true);
+  assert.equal(dupReplay.handled, false);
+
+  // Out-of-order older payment.failed CANNOT downgrade a newer active membership
+  const staleFailed = service.handleVerifiedRazorpayEvent(
+    {
+      event: 'payment.failed',
+      created_at: 1_700_000_150,
+      payload: { payment: { entity: { id: 'pay_old_fail', notes: { registration_id: secondRegId } } } },
+    },
+    tokenSecret,
+    'evt_old_fail_001',
+  );
+  assert.equal(staleFailed.ignored_out_of_order, true);
+  assert.equal(service.getRecord(secondRegId)?.membership_active, true);
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'active');
+
+  // Lifecycle transitions: paused -> resumed -> cancelled
+  service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.paused',
+      created_at: 1_700_000_300,
+      payload: { subscription: { entity: { id: 'sub_aisha', notes: { registration_id: secondRegId } } } },
+    },
+    tokenSecret,
+    'evt_pause_001',
+  );
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'paused');
+  assert.equal(service.getRecord(secondRegId)?.membership_active, false);
+
+  service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.resumed',
+      created_at: 1_700_000_400,
+      payload: { subscription: { entity: { id: 'sub_aisha', notes: { registration_id: secondRegId } } } },
+    },
+    tokenSecret,
+    'evt_resume_001',
+  );
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'active');
+  assert.equal(service.getRecord(secondRegId)?.membership_active, true);
+
+  service.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.cancelled',
+      created_at: 1_700_000_500,
+      payload: { subscription: { entity: { id: 'sub_aisha', notes: { registration_id: secondRegId } } } },
+    },
+    tokenSecret,
+    'evt_cancel_001',
+  );
+  assert.equal(service.getRecord(secondRegId)?.payment_status, 'cancelled');
+  assert.equal(service.getRecord(secondRegId)?.membership_active, false);
 });

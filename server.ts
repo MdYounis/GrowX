@@ -1,16 +1,31 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import express, { type Request } from 'express';
 import {
   RegistrationService,
   verifyRazorpayWebhookSignature,
+  verifySignedProfileToken,
 } from './server/popupFormAndRazorpayBackend';
-import { saveFamilyProfileSubmission } from './server/studentProfileFormBackend';
+import {
+  saveFamilyProfileSubmission,
+  type FamilyProfileSubmissionInput,
+} from './server/studentProfileFormBackend';
 import {
   getWelcomeNotificationConfigFromEnv,
   sendWelcomeNotifications,
 } from './server/welcomeNotificationService';
-import type { NormalizedFamilySheetPayload } from './src/utils/studentProfileFormValidation';
+import {
+  dispatchMakeScenarioEvent,
+  getMakeScenarioConfigFromEnv,
+} from './server/makeAutomationService';
+import {
+  matchOpportunitiesForBatch,
+  type MatchingMode,
+  type OpportunityRecord,
+  type StudentMatchProfile,
+} from './server/opportunityMatcher';
+import { getSupabaseConfigFromEnv, isSupabaseConfigured } from './server/supabaseStore';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -22,7 +37,7 @@ interface RawBodyRequest extends Request {
 
 const registrationService = new RegistrationService();
 
-// Simple sliding-window IP rate limiter for registration submissions
+// Simple sliding-window IP rate limiter for registration and profile submissions
 const rateBucket = new Map<string, { count: number; windowStart: number }>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 20;
@@ -36,6 +51,14 @@ function isRateLimited(ip: string): boolean {
   }
   entry.count += 1;
   return entry.count > RATE_LIMIT_MAX;
+}
+
+function timingSafeSecretMatch(expected: string, provided: string): boolean {
+  if (!expected || !provided) return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function resolveSiteOrigin(req: Request): string {
@@ -120,7 +143,13 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'growx-landing' });
+    res.json({
+      status: 'ok',
+      service: 'growx-landing',
+      supabase_configured: isSupabaseConfigured(getSupabaseConfigFromEnv()),
+      email_enabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
+      sms_enabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
+    });
   });
 
   app.post('/api/family-profile', async (req, res) => {
@@ -133,7 +162,7 @@ async function startServer() {
       return;
     }
 
-    const body = req.body as Partial<NormalizedFamilySheetPayload> | undefined;
+    const body = req.body as Partial<FamilyProfileSubmissionInput> | undefined;
     if (
       !body ||
       typeof body !== 'object' ||
@@ -149,15 +178,37 @@ async function startServer() {
       return;
     }
 
+    // Verify optional signed profile completion token so members cannot overwrite another family
+    let verifiedMemberId: string | null = null;
+    let verifiedLeadId: string | null = null;
+    if (typeof body.profile_token === 'string' && body.profile_token.trim()) {
+      const tokenSecret =
+        process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET;
+      const tokenCheck = verifySignedProfileToken(body.profile_token, tokenSecret);
+      if (!tokenCheck.valid) {
+        res.status(403).json({
+          success: false,
+          message: 'Profile completion link invalid ya expire ho gaya hai.',
+        });
+        return;
+      }
+      verifiedMemberId = tokenCheck.memberId ?? null;
+      verifiedLeadId = tokenCheck.leadId ?? null;
+    }
+
     try {
       const outcome = await saveFamilyProfileSubmission(
-        body as NormalizedFamilySheetPayload,
+        body as FamilyProfileSubmissionInput,
+        {
+          verifiedMemberId,
+          verifiedLeadId,
+        },
       );
       res.status(200).json(outcome);
     } catch {
       res.status(502).json({
         success: false,
-        message: 'Google Sheet se connect karte waqt problem aayi. Kripya thodi der baad try karein.',
+        message: 'Profile save karte waqt server issue aaya. Kripya thodi der baad try karein.',
       });
     }
   });
@@ -183,6 +234,8 @@ async function startServer() {
     const result = await registrationService.processRegistration(req.body, {
       makeWebhookUrl: process.env.MAKE_WEBHOOK_URL,
       makeWebhookSecret: process.env.MAKE_WEBHOOK_SECRET,
+      makeConfig: getMakeScenarioConfigFromEnv(),
+      supabaseConfig: getSupabaseConfigFromEnv(),
       popupGoogleSheetsUrl: process.env.POPUP_GOOGLE_SHEETS_WEBAPP_URL,
       popupLeadsFilePath: path.join(ROOT_DIR, 'data', 'popup-registrations.json'),
       razorpayKeyId: process.env.RAZORPAY_KEY_ID,
@@ -211,6 +264,7 @@ async function startServer() {
     }
 
     const signature = req.header('x-razorpay-signature');
+    const eventId = req.header('x-razorpay-event-id');
     const rawBody = (req as RawBodyRequest).rawBody;
     if (
       !rawBody ||
@@ -228,24 +282,60 @@ async function startServer() {
     const outcome = registrationService.handleVerifiedRazorpayEvent(
       req.body,
       thankYouTokenSecret,
+      eventId,
     );
 
+    // Trigger Make.com Scenario 2 (Payment Confirmation + WhatsApp Welcome) on verified activation
     if (
       outcome.handled &&
       outcome.payment_status === 'active' &&
       outcome.welcome_member &&
       registrationService.claimWelcomeDispatch(outcome.welcome_member)
     ) {
+      void dispatchMakeScenarioEvent({
+        scenario: 'scenario_2_payment_confirmation',
+        eventType: outcome.event_type || 'payment.verified',
+        idempotencyKey: `payment-confirmed:${outcome.welcome_member.payment_id || outcome.registration_id}`,
+        payload: {
+          lead_code: outcome.registration_id,
+          member_code: outcome.member_id || outcome.welcome_member.member_id || '',
+          full_name: outcome.welcome_member.full_name,
+          email: outcome.welcome_member.email,
+          whatsapp_number: outcome.welcome_member.whatsapp_number,
+          whatsapp_e164: outcome.welcome_member.whatsapp_e164 || '',
+          razorpay_payment_id: outcome.welcome_member.payment_id || '',
+          membership_status: 'active',
+          whatsapp_welcome_allowed: true,
+          email_enabled: false,
+          sms_enabled: false,
+        },
+      });
       void sendWelcomeNotifications(
         outcome.welcome_member,
         getWelcomeNotificationConfigFromEnv(),
       );
+    } else if (outcome.handled && outcome.payment_status && outcome.payment_status !== 'active') {
+      // Trigger Make.com Scenario 4 (Subscription Status Sync: paused, halted, cancelled, failed, authenticated)
+      void dispatchMakeScenarioEvent({
+        scenario: 'scenario_4_subscription_status_sync',
+        eventType: outcome.event_type || 'subscription.status_changed',
+        idempotencyKey: `sub-status:${eventId || outcome.registration_id}:${outcome.payment_status}`,
+        payload: {
+          lead_code: outcome.registration_id || '',
+          member_code: outcome.member_id || '',
+          membership_status: outcome.payment_status,
+          event_type: outcome.event_type || '',
+        },
+      });
     }
 
     res.status(200).json({
       ok: true,
       handled: outcome.handled,
+      duplicate: outcome.duplicate ?? false,
+      ignored_out_of_order: outcome.ignored_out_of_order ?? false,
       registration_id: outcome.registration_id,
+      member_id: outcome.member_id,
       payment_status: outcome.payment_status,
       thank_you_token: outcome.thank_you_token,
     });
@@ -280,6 +370,24 @@ async function startServer() {
       result.welcome_member &&
       registrationService.claimWelcomeDispatch(result.welcome_member)
     ) {
+      void dispatchMakeScenarioEvent({
+        scenario: 'scenario_2_payment_confirmation',
+        eventType: 'payment.verified',
+        idempotencyKey: `payment-confirmed:${result.welcome_member.payment_id || result.welcome_member.registration_id}`,
+        payload: {
+          lead_code: result.welcome_member.registration_id,
+          member_code: result.welcome_member.member_id || '',
+          full_name: result.welcome_member.full_name,
+          email: result.welcome_member.email,
+          whatsapp_number: result.welcome_member.whatsapp_number,
+          whatsapp_e164: result.welcome_member.whatsapp_e164 || '',
+          razorpay_payment_id: result.welcome_member.payment_id || '',
+          membership_status: 'active',
+          whatsapp_welcome_allowed: true,
+          email_enabled: false,
+          sms_enabled: false,
+        },
+      });
       void sendWelcomeNotifications(
         result.welcome_member,
         getWelcomeNotificationConfigFromEnv(),
@@ -290,6 +398,7 @@ async function startServer() {
     res.status(result.statusCode).json({
       ok: result.ok,
       message: result.message,
+      member_id: result.welcome_member?.member_id,
       thank_you_token: result.thank_you_token,
       redirect_url: result.redirect_url,
     });
@@ -304,8 +413,9 @@ async function startServer() {
       res.status(200).json({
         verified: true,
         registration_id: 'DEV-PREVIEW',
+        member_id: 'GRX-MEM-00001',
         profile_form_url:
-          '/family-profile?name=Aarav+Sharma&whatsapp=9876543210&email=aarav%40example.com&payment_id=DEV-PREVIEW',
+          '/family-profile?name=Aarav+Sharma&whatsapp=9876543210&email=aarav%40example.com&payment_id=DEV-PREVIEW&member_id=GRX-MEM-00001',
       });
       return;
     }
@@ -322,8 +432,59 @@ async function startServer() {
       verified: result.verified,
       reason: result.reason,
       registration_id: result.registration_id,
+      member_id: result.member_id,
       profile_form_url: result.profile_form_url,
     });
+  });
+
+  // Authenticated Admin / Cron endpoint for Opportunity Matching (Weekly Digest & Urgent Alerts)
+  app.post('/api/opportunities/match', async (req, res) => {
+    const expectedSecret = process.env.GROWX_ADMIN_CRON_SECRET?.trim() || '';
+    const providedSecret = req.header('x-growx-admin-secret')?.trim() || '';
+    if (!expectedSecret || !timingSafeSecretMatch(expectedSecret, providedSecret)) {
+      res.status(401).json({ ok: false, message: 'Unauthorized' });
+      return;
+    }
+
+    const body = req.body as {
+      mode?: MatchingMode;
+      batch_key?: string;
+      students?: StudentMatchProfile[];
+      opportunities?: OpportunityRecord[];
+      dispatch_to_make?: boolean;
+    };
+
+    const mode: MatchingMode =
+      body.mode === 'urgent_alert' ? 'urgent_alert' : 'weekly_digest';
+    const batchKey =
+      body.batch_key?.trim() || `${mode}-${new Date().toISOString().slice(0, 10)}`;
+
+    const result = matchOpportunitiesForBatch({
+      mode,
+      batchKey,
+      students: Array.isArray(body.students) ? body.students : [],
+      opportunities: Array.isArray(body.opportunities) ? body.opportunities : [],
+    });
+
+    if (body.dispatch_to_make === true) {
+      const scenario =
+        mode === 'urgent_alert'
+          ? 'scenario_6_urgent_opportunity_alert'
+          : 'scenario_5_weekly_opportunity_digest';
+      for (const item of result.matched) {
+        await dispatchMakeScenarioEvent({
+          scenario,
+          eventType:
+            mode === 'urgent_alert'
+              ? 'opportunity.urgent_matched'
+              : 'opportunity.weekly_matched',
+          idempotencyKey: `${mode}:${item.dedupe_key}`,
+          payload: item as unknown as Record<string, unknown>,
+        });
+      }
+    }
+
+    res.status(200).json({ ok: true, ...result });
   });
 
   app.all('/api/*', (_req, res) => {

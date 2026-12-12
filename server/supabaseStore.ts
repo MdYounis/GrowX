@@ -1,0 +1,199 @@
+/**
+ * Server-side Supabase PostgreSQL REST adapter (PostgREST) for GrowX.
+ * Uses SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY strictly on the server (never exposed to browser).
+ * Gracefully reports `not_configured` when Supabase credentials are not yet added to the environment.
+ */
+
+export interface SupabaseConfig {
+  url?: string;
+  serviceRoleKey?: string;
+}
+
+export interface SupabaseRestResponse<T = unknown> {
+  ok: boolean;
+  configured: boolean;
+  status: number;
+  data: T | null;
+  error?: string;
+}
+
+export function getSupabaseConfigFromEnv(): SupabaseConfig {
+  return {
+    url: process.env.SUPABASE_URL?.trim(),
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+  };
+}
+
+export function isValidSupabaseProjectUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    // Require genuine https Supabase domain or custom https API host (never localhost/private IP)
+    if (
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      host === '0.0.0.0' ||
+      host === '::1'
+    ) {
+      return false;
+    }
+    return Boolean(host);
+  } catch {
+    return false;
+  }
+}
+
+export function isSupabaseConfigured(
+  config: SupabaseConfig = getSupabaseConfigFromEnv(),
+): boolean {
+  return Boolean(
+    isValidSupabaseProjectUrl(config.url) &&
+      config.serviceRoleKey &&
+      config.serviceRoleKey.trim().length > 20,
+  );
+}
+
+export async function supabaseRequest<T = unknown>(
+  pathWithQuery: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    prefer?: string;
+    config?: SupabaseConfig;
+    fetchFn?: typeof fetch;
+  } = {},
+): Promise<SupabaseRestResponse<T>> {
+  const config = options.config ?? getSupabaseConfigFromEnv();
+  if (!isSupabaseConfigured(config)) {
+    return {
+      ok: false,
+      configured: false,
+      status: 503,
+      data: null,
+      error: 'Supabase is not configured in server environment variables.',
+    };
+  }
+
+  const baseUrl = config.url!.trim().replace(/\/+$/, '');
+  const serviceKey = config.serviceRoleKey!.trim();
+  const fetchImpl = options.fetchFn ?? fetch;
+
+  const headers: Record<string, string> = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json',
+  };
+  if (options.prefer) {
+    headers.Prefer = options.prefer;
+  }
+
+  try {
+    const res = await fetchImpl(`${baseUrl}/rest/v1/${pathWithQuery}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const text = await res.text();
+    let parsed: T | null = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text) as T;
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        configured: true,
+        status: res.status,
+        data: parsed,
+        error: text || res.statusText,
+      };
+    }
+
+    return {
+      ok: true,
+      configured: true,
+      status: res.status,
+      data: parsed,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      status: 0,
+      data: null,
+      error: err instanceof Error ? err.message : 'supabase_network_error',
+    };
+  }
+}
+
+export async function insertLeadToSupabase(
+  leadRow: Record<string, unknown>,
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<Array<{ id: string; lead_code: string }>>> {
+  return supabaseRequest<Array<{ id: string; lead_code: string }>>('leads', {
+    method: 'POST',
+    prefer: 'return=representation',
+    body: leadRow,
+    config: deps?.config,
+    fetchFn: deps?.fetchFn,
+  });
+}
+
+export async function upsertSubscriptionToSupabase(
+  subRow: Record<string, unknown>,
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<Array<{ id: string; subscription_code: string }>>> {
+  return supabaseRequest<Array<{ id: string; subscription_code: string }>>(
+    'subscriptions?on_conflict=razorpay_subscription_id',
+    {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates,return=representation',
+      body: subRow,
+      config: deps?.config,
+      fetchFn: deps?.fetchFn,
+    },
+  );
+}
+
+export async function recordWebhookEventInSupabase(
+  eventRow: Record<string, unknown>,
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<Array<{ id: string }>>> {
+  return supabaseRequest<Array<{ id: string }>>(
+    'razorpay_webhook_events?on_conflict=razorpay_event_id',
+    {
+      method: 'POST',
+      prefer: 'resolution=ignore-duplicates,return=representation',
+      body: eventRow,
+      config: deps?.config,
+      fetchFn: deps?.fetchFn,
+    },
+  );
+}
+
+export async function recordIntegrationOutboxInSupabase(
+  outboxRow: Record<string, unknown>,
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<Array<{ id: string }>>> {
+  return supabaseRequest<Array<{ id: string }>>(
+    'integration_outbox?on_conflict=idempotency_key',
+    {
+      method: 'POST',
+      prefer: 'resolution=ignore-duplicates,return=representation',
+      body: outboxRow,
+      config: deps?.config,
+      fetchFn: deps?.fetchFn,
+    },
+  );
+}
