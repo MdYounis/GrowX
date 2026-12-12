@@ -38,6 +38,8 @@ export interface StudentProfileEntry {
   // Interests & Opportunities (Per Student)
   infoTypes: string[];
   skillsToLearn: string[];
+  speaksEnglishFluently: string;
+  wantsToLearnEnglish: string;
   mainGoal: string;
   currentSkillLevel: string;
   weeklyLearningTime: string;
@@ -135,6 +137,221 @@ export function isClass11Or12(education: string): boolean {
   return education === 'Class 11' || education === 'Class 12';
 }
 
+export type EducationCategory =
+  | 'none'
+  | 'school_junior'
+  | 'school_senior'
+  | 'college'
+  | 'exam_prep'
+  | 'completed'
+  | 'not_studying';
+
+export interface EducationFieldConfig {
+  category: EducationCategory;
+  showStream: boolean;
+  showCourseName: boolean;
+  courseLabel: string;
+  coursePlaceholder: string;
+  showYearOrSemester: boolean;
+  showInstitution: boolean;
+  institutionLabel: string;
+  institutionPlaceholder: string;
+  showBoardOrUniversity: boolean;
+  boardLabel: string;
+  boardPlaceholder: string;
+  showPassingYear: boolean;
+  passingYearLabel: string;
+  passingYearPlaceholder: string;
+}
+
+const JUNIOR_SCHOOL_SET = new Set([
+  'Nursery / LKG / UKG',
+  'Class 1–5',
+  'Class 6–8',
+]);
+
+const SENIOR_SCHOOL_SET = new Set([
+  'Class 9',
+  'Class 10',
+  'Class 11',
+  'Class 12',
+]);
+
+const COLLEGE_HIGHER_SET = new Set([
+  'ITI',
+  'Diploma',
+  'Graduation (UG)',
+  'Post Graduation (PG)',
+  'PhD / Research',
+]);
+
+/**
+ * Returns ONLY the education fields relevant to the selected `currentEducation` option,
+ * so school students never see college/semester fields and non-studying students aren't shown school/college fields.
+ */
+export function getEducationFieldConfig(
+  currentEducation: string,
+): EducationFieldConfig {
+  const ed = currentEducation.trim();
+
+  if (!ed) {
+    return {
+      category: 'none',
+      showStream: false,
+      showCourseName: false,
+      courseLabel: '',
+      coursePlaceholder: '',
+      showYearOrSemester: false,
+      showInstitution: false,
+      institutionLabel: '',
+      institutionPlaceholder: '',
+      showBoardOrUniversity: false,
+      boardLabel: '',
+      boardPlaceholder: '',
+      showPassingYear: false,
+      passingYearLabel: '',
+      passingYearPlaceholder: '',
+    };
+  }
+
+  if (JUNIOR_SCHOOL_SET.has(ed)) {
+    return {
+      category: 'school_junior',
+      showStream: false,
+      showCourseName: false,
+      courseLabel: '',
+      coursePlaceholder: '',
+      showYearOrSemester: false,
+      showInstitution: true,
+      institutionLabel: 'School ka naam (Optional)',
+      institutionPlaceholder: 'School ka naam likhein',
+      showBoardOrUniversity: true,
+      boardLabel: 'School Board (Optional)',
+      boardPlaceholder: 'e.g. CBSE, JKBOSE, ICSE, State Board',
+      showPassingYear: false,
+      passingYearLabel: '',
+      passingYearPlaceholder: '',
+    };
+  }
+
+  if (SENIOR_SCHOOL_SET.has(ed)) {
+    return {
+      category: 'school_senior',
+      showStream: isClass11Or12(ed),
+      showCourseName: false,
+      courseLabel: '',
+      coursePlaceholder: '',
+      showYearOrSemester: false,
+      showInstitution: true,
+      institutionLabel: 'School ka naam (Optional)',
+      institutionPlaceholder: 'School ka naam likhein',
+      showBoardOrUniversity: true,
+      boardLabel: 'Board (Optional)',
+      boardPlaceholder: 'e.g. CBSE, JKBOSE, ICSE, UP Board',
+      showPassingYear: true,
+      passingYearLabel: 'Expected passing year (Optional)',
+      passingYearPlaceholder: 'e.g. 2027',
+    };
+  }
+
+  if (COLLEGE_HIGHER_SET.has(ed)) {
+    const isTechnical = ed === 'ITI' || ed === 'Diploma';
+    return {
+      category: 'college',
+      showStream: false,
+      showCourseName: true,
+      courseLabel: isTechnical
+        ? 'Trade / Diploma course ka naam (Optional)'
+        : 'College course / degree ka naam (Optional)',
+      coursePlaceholder: isTechnical
+        ? 'e.g. Electrician, Fitter, Polytechnic CS, Civil'
+        : 'e.g. BA, B.Com, B.Tech, BCA, BBA, MBA',
+      showYearOrSemester: true,
+      showInstitution: true,
+      institutionLabel: isTechnical
+        ? 'Institute / Polytechnic ka naam (Optional)'
+        : 'College / University ka naam (Optional)',
+      institutionPlaceholder: isTechnical
+        ? 'ITI ya Polytechnic institute ka naam likhein'
+        : 'College ya University ka naam likhein',
+      showBoardOrUniversity: true,
+      boardLabel: isTechnical
+        ? 'Board / Council (Optional)'
+        : 'University (Optional)',
+      boardPlaceholder: isTechnical
+        ? 'e.g. NCVT, SCVT, State Technical Board'
+        : 'e.g. DU, Kashmir University, AKTU, IGNOU',
+      showPassingYear: true,
+      passingYearLabel: 'Expected passing year (Optional)',
+      passingYearPlaceholder: 'e.g. 2028',
+    };
+  }
+
+  if (ed === 'Competitive Exam Preparation') {
+    return {
+      category: 'exam_prep',
+      showStream: false,
+      showCourseName: true,
+      courseLabel: 'Kis exam ki taiyari kar rahe hain? (Optional)',
+      coursePlaceholder: 'e.g. NEET, JEE, UPSC, SSC, JKSSB, Banking',
+      showYearOrSemester: false,
+      showInstitution: true,
+      institutionLabel: 'Coaching / Last School-College (Optional)',
+      institutionPlaceholder: 'Coaching institute ya last qualification likhein',
+      showBoardOrUniversity: false,
+      boardLabel: '',
+      boardPlaceholder: '',
+      showPassingYear: false,
+      passingYearLabel: '',
+      passingYearPlaceholder: '',
+    };
+  }
+
+  if (ed === 'Course complete kar chuka hai') {
+    return {
+      category: 'completed',
+      showStream: false,
+      showCourseName: true,
+      courseLabel: 'Completed course / degree ka naam (Optional)',
+      coursePlaceholder: 'e.g. 12th, BA, B.Com, B.Tech, ITI, Diploma',
+      showYearOrSemester: false,
+      showInstitution: true,
+      institutionLabel: 'Last School / College / University (Optional)',
+      institutionPlaceholder: 'Institution ka naam likhein',
+      showBoardOrUniversity: false,
+      boardLabel: '',
+      boardPlaceholder: '',
+      showPassingYear: true,
+      passingYearLabel: 'Passing year (Optional)',
+      passingYearPlaceholder: 'e.g. 2025',
+    };
+  }
+
+  // 'Abhi padhai nahi kar raha' or any other custom status
+  return {
+    category: 'not_studying',
+    showStream: false,
+    showCourseName: false,
+    courseLabel: '',
+    coursePlaceholder: '',
+    showYearOrSemester: false,
+    showInstitution: false,
+    institutionLabel: '',
+    institutionPlaceholder: '',
+    showBoardOrUniversity: false,
+    boardLabel: '',
+    boardPlaceholder: '',
+    showPassingYear: false,
+    passingYearLabel: '',
+    passingYearPlaceholder: '',
+  };
+}
+
+export function needsEnglishLearningQuestion(speaksEnglishFluently: string): boolean {
+  const clean = speaksEnglishFluently.trim();
+  return Boolean(clean) && clean !== 'Haan, fluently bol sakta hai';
+}
+
 export function createEmptyStudent(index = 1): StudentProfileEntry {
   return {
     id: `student-${index}-${Date.now().toString(36)}`,
@@ -154,6 +371,8 @@ export function createEmptyStudent(index = 1): StudentProfileEntry {
     studentEmail: '',
     infoTypes: [],
     skillsToLearn: [],
+    speaksEnglishFluently: '',
+    wantsToLearnEnglish: '',
     mainGoal: '',
     currentSkillLevel: '',
     weeklyLearningTime: '',
@@ -350,6 +569,17 @@ export function validateStep(
           errors[`${prefix}_infoTypes`] =
             `Student ${idx + 1} ke liye kam se kam 1 information type select karein.`;
         }
+        if (!student.speaksEnglishFluently) {
+          errors[`${prefix}_speaksEnglishFluently`] =
+            `Kripya batayein ki kya Student ${idx + 1} fluently aur confidently English bol sakta hai.`;
+        }
+        if (
+          needsEnglishLearningQuestion(student.speaksEnglishFluently) &&
+          !student.wantsToLearnEnglish
+        ) {
+          errors[`${prefix}_wantsToLearnEnglish`] =
+            `Kripya batayein ki kya Student ${idx + 1} fluent English bolna seekhna chahta hai.`;
+        }
         if (!student.mainGoal) {
           errors[`${prefix}_mainGoal`] =
             `Student ${idx + 1} ka main goal select karein.`;
@@ -496,6 +726,8 @@ export interface NormalizedFamilySheetPayload {
     expectedPassingYear: string;
     studentMobile: string;
     studentEmail: string;
+    speaksEnglishFluently?: string;
+    wantsToLearnEnglish?: string;
   }>;
   disabilityDetails: {
     hasDisability: string;
@@ -577,27 +809,38 @@ export function buildFamilySheetPayload(
       suitableContactTime: draft.suitableContactTime,
     },
     alternateContacts,
-    studentProfiles: draft.students.map((s, idx) => ({
-      studentIndex: idx + 1,
-      fullName: s.fullName.trim(),
-      relation: s.relation,
-      dob: s.dob,
-      ageGroup: s.ageGroup,
-      gender: s.gender,
-      currentEducation: s.currentEducation,
-      class11Or12Stream: isClass11Or12(s.currentEducation)
-        ? s.class11Or12Stream
-        : '',
-      collegeCourseName: s.collegeCourseName.trim(),
-      currentYearOrSemester: s.currentYearOrSemester.trim(),
-      institutionName: s.institutionName.trim(),
-      boardOrUniversity: s.boardOrUniversity.trim(),
-      expectedPassingYear: s.expectedPassingYear.trim(),
-      studentMobile: s.studentMobile.trim()
-        ? sanitizeTenDigitMobileInput(s.studentMobile)
-        : '',
-      studentEmail: s.studentEmail.trim(),
-    })),
+    studentProfiles: draft.students.map((s, idx) => {
+      const edCfg = getEducationFieldConfig(s.currentEducation);
+      return {
+        studentIndex: idx + 1,
+        fullName: s.fullName.trim(),
+        relation: s.relation,
+        dob: s.dob,
+        ageGroup: s.ageGroup,
+        gender: s.gender,
+        currentEducation: s.currentEducation,
+        class11Or12Stream: edCfg.showStream ? s.class11Or12Stream : '',
+        collegeCourseName: edCfg.showCourseName ? s.collegeCourseName.trim() : '',
+        currentYearOrSemester: edCfg.showYearOrSemester
+          ? s.currentYearOrSemester.trim()
+          : '',
+        institutionName: edCfg.showInstitution ? s.institutionName.trim() : '',
+        boardOrUniversity: edCfg.showBoardOrUniversity
+          ? s.boardOrUniversity.trim()
+          : '',
+        expectedPassingYear: edCfg.showPassingYear
+          ? s.expectedPassingYear.trim()
+          : '',
+        studentMobile: s.studentMobile.trim()
+          ? sanitizeTenDigitMobileInput(s.studentMobile)
+          : '',
+        studentEmail: s.studentEmail.trim(),
+        speaksEnglishFluently: s.speaksEnglishFluently,
+        wantsToLearnEnglish: needsEnglishLearningQuestion(s.speaksEnglishFluently)
+          ? s.wantsToLearnEnglish
+          : '',
+      };
+    }),
     disabilityDetails: {
       hasDisability: draft.hasDisability,
       affectedMembers:

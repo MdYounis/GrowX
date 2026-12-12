@@ -45,7 +45,8 @@ var GROWX_CRM_TABS = {
     'Relation', 'DOB', 'Age Group', 'Gender', 'Current Education',
     'Class 11/12 Stream', 'College Course', 'Current Year/Semester',
     'Institution Name', 'Board / University', 'Expected Passing Year',
-    'Student Mobile', 'Student Email', 'Info Types', 'Skills to Learn',
+    'Student Mobile', 'Student Email', 'Speaks English Fluently',
+    'Wants to Learn English', 'Info Types', 'Skills to Learn',
     'Main Goal', 'Skill Level', 'Weekly Learning Time', 'Created At'
   ],
   'Memberships': [
@@ -205,6 +206,8 @@ function doPost(e) {
           s.currentEducation || '', s.class11Or12Stream || '', s.collegeCourseName || '',
           s.currentYearOrSemester || '', s.institutionName || '', s.boardOrUniversity || '',
           s.expectedPassingYear || '', s.studentMobile || '', s.studentEmail || '',
+          s.speaksEnglishFluently || s.speaks_english_fluently || '',
+          s.wantsToLearnEnglish || s.wants_to_learn_english || '',
           interest.infoTypes || [], interest.skillsToLearn || [],
           interest.mainGoal || '', interest.currentSkillLevel || '',
           interest.weeklyLearningTime || '', nowIso

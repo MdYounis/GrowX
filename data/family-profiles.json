@@ -1,0 +1,312 @@
+[
+  {
+    "familyId": "GRX-FAM-00001",
+    "memberId": "GRX-MEM-00001",
+    "leadId": null,
+    "studentIds": [
+      "GRX-STU-00001"
+    ],
+    "receivedAt": "2026-12-12T03:01:04.392Z",
+    "syncedToSupabase": false,
+    "syncedToMake": false,
+    "syncedToGoogleSheets": false,
+    "payload": {
+      "submittedAt": "2026-12-12T03:01:06.210Z",
+      "paymentId": "DEV-PREVIEW",
+      "families": {
+        "filledBy": "Student khud",
+        "registeredName": "hbhv",
+        "registeredWhatsapp": "9876543210",
+        "registeredEmail": "aarav@example.com",
+        "totalStudentsDeclared": "2 Students",
+        "studentsSubmittedCount": 1,
+        "stateUt": "Maharashtra",
+        "district": "jhvhg",
+        "cityTownVillage": "Doda",
+        "pinCode": "182221",
+        "primaryContactPerson": "Father",
+        "suitableContactTime": "Evening"
+      },
+      "alternateContacts": [
+        {
+          "slot": 1,
+          "name": "ytydcfc",
+          "relation": "Mother",
+          "mobile": "9858960655",
+          "whatsappAvailable": "Haan"
+        }
+      ],
+      "studentProfiles": [
+        {
+          "studentIndex": 1,
+          "fullName": "Muhammad Younis",
+          "relation": "Main khud",
+          "dob": "2026-12-24",
+          "ageGroup": "Below 5 years",
+          "gender": "Male",
+          "currentEducation": "Class 11",
+          "class11Or12Stream": "Science",
+          "collegeCourseName": "",
+          "currentYearOrSemester": "",
+          "institutionName": "",
+          "boardOrUniversity": "",
+          "expectedPassingYear": "",
+          "studentMobile": "9858960633",
+          "studentEmail": "younismd93@gmail.com"
+        }
+      ],
+      "disabilityDetails": {
+        "hasDisability": "Haan",
+        "affectedMembers": [
+          "Other family member"
+        ],
+        "affectedMemberName": "",
+        "disabilityTypes": [
+          "Chalne ya haath-pair se related difficulty"
+        ],
+        "disabilityCertificateStatus": "Nahi",
+        "wantsDisabilitySchemesInfo": "Haan",
+        "specialAssistanceNote": ""
+      },
+      "interests": [
+        {
+          "studentIndex": 1,
+          "studentName": "Muhammad Younis",
+          "infoTypes": [
+            "Government Schemes",
+            "Competitive Exams",
+            "Paid Courses",
+            "Full-time Jobs",
+            "Free Learning Resources"
+          ],
+          "skillsToLearn": [
+            "English Speaking",
+            "Graphic Designing",
+            "Artificial Intelligence (AI)",
+            "Interview Preparation"
+          ],
+          "mainGoal": "Scholarship hasil karna",
+          "currentSkillLevel": "Intermediate – Thoda knowledge hai",
+          "weeklyLearningTime": "3–5 hours"
+        }
+      ],
+      "communicationPreferences": {
+        "preferredLanguage": "Hinglish",
+        "communicationMediums": [
+          "WhatsApp",
+          "Email"
+        ],
+        "updateTypes": [
+          "Scholarship & Government Schemes",
+          "Giveaways & Rewards",
+          "Career & Business Opportunities",
+          "eBooks & Study Material",
+          "Free Courses & Learning",
+          "Admissions & Exams",
+          "Jobs & Internships"
+        ],
+        "updateFrequency": "Weekly updates",
+        "promotionalConsent": "Haan"
+      },
+      "consentRecords": {
+        "confirmSingleConsent": true,
+        "privacyPolicyUrl": "https://wavorzservices.com/privacy-policy",
+        "termsUrl": "https://wavorzservices.com/terms-and-conditions"
+      },
+      "member_id": "GRX-MEM-00001"
+    }
+  },
+  {
+    "familyId": "GRX-FAM-00002",
+    "memberId": "GRX-MEM-00001",
+    "leadId": null,
+    "studentIds": [
+      "GRX-STU-00002"
+    ],
+    "receivedAt": "2026-12-12T03:39:23.337Z",
+    "syncedToSupabase": false,
+    "syncedToMake": false,
+    "syncedToGoogleSheets": false,
+    "payload": {
+      "submittedAt": "2026-12-12T03:39:23.304Z",
+      "paymentId": "DEV-PREVIEW",
+      "families": {
+        "filledBy": "Student khud",
+        "registeredName": "Aarav Sharma",
+        "registeredWhatsapp": "9876543210",
+        "registeredEmail": "aarav@example.com",
+        "totalStudentsDeclared": "1 Student",
+        "studentsSubmittedCount": 1,
+        "stateUt": "Jammu and Kashmir",
+        "district": "Doda",
+        "cityTownVillage": "Doda",
+        "pinCode": "182221",
+        "primaryContactPerson": "Father",
+        "suitableContactTime": "Evening"
+      },
+      "alternateContacts": [],
+      "studentProfiles": [
+        {
+          "studentIndex": 1,
+          "fullName": "Aarav Sharma",
+          "relation": "Main khud",
+          "dob": "",
+          "ageGroup": "15–18 years",
+          "gender": "",
+          "currentEducation": "Class 11",
+          "class11Or12Stream": "Science",
+          "collegeCourseName": "",
+          "currentYearOrSemester": "",
+          "institutionName": "",
+          "boardOrUniversity": "",
+          "expectedPassingYear": "",
+          "studentMobile": "",
+          "studentEmail": "",
+          "speaksEnglishFluently": "Nahi, abhi nahi bol pata",
+          "wantsToLearnEnglish": "Haan, seekhna chahta hai"
+        }
+      ],
+      "disabilityDetails": {
+        "hasDisability": "Nahi",
+        "affectedMembers": [],
+        "affectedMemberName": "",
+        "disabilityTypes": [],
+        "disabilityCertificateStatus": "",
+        "wantsDisabilitySchemesInfo": "",
+        "specialAssistanceNote": ""
+      },
+      "interests": [
+        {
+          "studentIndex": 1,
+          "studentName": "Aarav Sharma",
+          "infoTypes": [
+            "Scholarships"
+          ],
+          "skillsToLearn": [],
+          "mainGoal": "Scholarship hasil karna",
+          "currentSkillLevel": "Beginner – Abhi seekhna start karna hai",
+          "weeklyLearningTime": "3–5 hours"
+        }
+      ],
+      "communicationPreferences": {
+        "preferredLanguage": "Hinglish",
+        "communicationMediums": [
+          "WhatsApp"
+        ],
+        "updateTypes": [
+          "Scholarship & Government Schemes"
+        ],
+        "updateFrequency": "Sirf important updates",
+        "promotionalConsent": "Haan"
+      },
+      "consentRecords": {
+        "confirmSingleConsent": true,
+        "privacyPolicyUrl": "https://wavorzservices.com/privacy-policy",
+        "termsUrl": "https://wavorzservices.com/terms-and-conditions"
+      },
+      "member_id": "GRX-MEM-00001"
+    }
+  },
+  {
+    "familyId": "GRX-FAM-00003",
+    "memberId": null,
+    "leadId": null,
+    "studentIds": [
+      "38e7efc4-1d7d-4fc9-805c-73cd54530230"
+    ],
+    "receivedAt": "2026-12-12T06:49:41.383Z",
+    "syncedToSupabase": true,
+    "syncedToMake": false,
+    "syncedToGoogleSheets": false,
+    "payload": {
+      "submittedAt": "2026-12-12T06:49:39.970Z",
+      "paymentId": "TEST_CONN_VERIFY",
+      "families": {
+        "filledBy": "Father",
+        "registeredName": "GrowX Test Family",
+        "registeredWhatsapp": "9876543210",
+        "registeredEmail": "test.family@wavorzservices.com",
+        "totalStudentsDeclared": "1 Student",
+        "studentsSubmittedCount": 1,
+        "stateUt": "Jammu and Kashmir",
+        "district": "Doda",
+        "cityTownVillage": "Doda",
+        "pinCode": "182221",
+        "primaryContactPerson": "Father",
+        "suitableContactTime": "Evening"
+      },
+      "alternateContacts": [
+        {
+          "slot": 1,
+          "name": "Test Mother",
+          "relation": "Mother",
+          "mobile": "9812345678",
+          "whatsappAvailable": "Haan"
+        }
+      ],
+      "studentProfiles": [
+        {
+          "studentIndex": 1,
+          "fullName": "Aarav Test Student",
+          "relation": "Son / Daughter",
+          "dob": "2009-05-12",
+          "ageGroup": "15–18 years",
+          "gender": "Male",
+          "currentEducation": "Class 11",
+          "class11Or12Stream": "Science",
+          "collegeCourseName": "",
+          "currentYearOrSemester": "",
+          "institutionName": "Govt HSS Doda",
+          "boardOrUniversity": "JKBOSE",
+          "expectedPassingYear": "2028",
+          "studentMobile": "",
+          "studentEmail": "",
+          "speaksEnglishFluently": "Thoda bahut bol leta hai",
+          "wantsToLearnEnglish": "Haan, seekhna chahta hai"
+        }
+      ],
+      "disabilityDetails": {
+        "hasDisability": "Nahi",
+        "affectedMembers": [],
+        "affectedMemberName": "",
+        "disabilityTypes": [],
+        "disabilityCertificateStatus": "",
+        "wantsDisabilitySchemesInfo": "",
+        "specialAssistanceNote": ""
+      },
+      "interests": [
+        {
+          "studentIndex": 1,
+          "studentName": "Aarav Test Student",
+          "infoTypes": [
+            "Scholarships",
+            "Free Courses"
+          ],
+          "skillsToLearn": [
+            "English Speaking",
+            "Coding / Programming"
+          ],
+          "mainGoal": "Scholarship hasil karna",
+          "currentSkillLevel": "Beginner – Abhi seekhna start karna hai",
+          "weeklyLearningTime": "3–5 hours"
+        }
+      ],
+      "communicationPreferences": {
+        "preferredLanguage": "Hinglish",
+        "communicationMediums": [
+          "WhatsApp"
+        ],
+        "updateTypes": [
+          "Scholarship & Government Schemes"
+        ],
+        "updateFrequency": "Weekly updates",
+        "promotionalConsent": "Haan"
+      },
+      "consentRecords": {
+        "confirmSingleConsent": true,
+        "privacyPolicyUrl": "https://wavorzservices.com/privacy-policy",
+        "termsUrl": "https://wavorzservices.com/terms-and-conditions"
+      }
+    }
+  }
+]

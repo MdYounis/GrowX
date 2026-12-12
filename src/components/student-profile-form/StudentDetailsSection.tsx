@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   CLASS_11_12_STREAM_OPTIONS,
+  ENGLISH_FLUENCY_OPTIONS,
   STUDENT_AGE_GROUP_OPTIONS,
   STUDENT_EDUCATION_STATUS_OPTIONS,
   STUDENT_GENDER_OPTIONS,
@@ -24,9 +25,11 @@ import {
   STUDENT_SKILL_LEVEL_OPTIONS,
   STUDENT_SKILLS_OPTIONS,
   STUDENT_WEEKLY_TIME_OPTIONS,
+  WANTS_ENGLISH_LEARNING_OPTIONS,
 } from '../../data/studentProfileFormOptions';
 import {
-  isClass11Or12,
+  getEducationFieldConfig,
+  needsEnglishLearningQuestion,
   sanitizeTenDigitMobileInput,
   type StudentProfileEntry,
   type ValidationErrorMap,
@@ -98,6 +101,7 @@ export const StudentCardStep: React.FC<StudentCardStepProps> = ({
             k.startsWith(`${prefix}_`),
           );
           const hasErrors = studentErrorKeys.length > 0;
+          const edCfg = getEducationFieldConfig(student.currentEducation);
 
           return (
             <section
@@ -289,7 +293,7 @@ export const StudentCardStep: React.FC<StudentCardStepProps> = ({
                       />
                     </FieldShell>
 
-                    {isClass11Or12(student.currentEducation) && (
+                    {edCfg.showStream && (
                       <FieldShell
                         label="Class 11 / 12 Stream"
                         required
@@ -310,96 +314,125 @@ export const StudentCardStep: React.FC<StudentCardStepProps> = ({
                       </FieldShell>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <FieldShell
-                        id={`${prefix}-collegeCourseName`}
-                        label="College course ka naam (Optional)"
+                    {(edCfg.showCourseName || edCfg.showYearOrSemester) && (
+                      <div
+                        className={`grid grid-cols-1 ${
+                          edCfg.showCourseName && edCfg.showYearOrSemester
+                            ? 'sm:grid-cols-2'
+                            : ''
+                        } gap-4`}
                       >
-                        <LavenderInput
-                          id={`${prefix}-collegeCourseName`}
-                          type="text"
-                          value={student.collegeCourseName}
-                          onValueChange={(v) =>
-                            onUpdateStudent(idx, 'collegeCourseName', v)
-                          }
-                          placeholder="e.g. BA, B.Com, B.Tech, BCA, BBA"
-                          icon={
-                            <BookOpen className="w-5 h-5" aria-hidden="true" />
-                          }
-                        />
-                      </FieldShell>
+                        {edCfg.showCourseName && (
+                          <FieldShell
+                            id={`${prefix}-collegeCourseName`}
+                            label={edCfg.courseLabel}
+                          >
+                            <LavenderInput
+                              id={`${prefix}-collegeCourseName`}
+                              type="text"
+                              value={student.collegeCourseName}
+                              onValueChange={(v) =>
+                                onUpdateStudent(idx, 'collegeCourseName', v)
+                              }
+                              placeholder={edCfg.coursePlaceholder}
+                              icon={
+                                <BookOpen
+                                  className="w-5 h-5"
+                                  aria-hidden="true"
+                                />
+                              }
+                            />
+                          </FieldShell>
+                        )}
 
+                        {edCfg.showYearOrSemester && (
+                          <FieldShell
+                            id={`${prefix}-currentYearOrSemester`}
+                            label="Current year / semester (Optional)"
+                          >
+                            <LavenderInput
+                              id={`${prefix}-currentYearOrSemester`}
+                              type="text"
+                              value={student.currentYearOrSemester}
+                              onValueChange={(v) =>
+                                onUpdateStudent(idx, 'currentYearOrSemester', v)
+                              }
+                              placeholder="e.g. 1st Year, 3rd Semester"
+                            />
+                          </FieldShell>
+                        )}
+                      </div>
+                    )}
+
+                    {edCfg.showInstitution && (
                       <FieldShell
-                        id={`${prefix}-currentYearOrSemester`}
-                        label="Current year / semester (Optional)"
-                      >
-                        <LavenderInput
-                          id={`${prefix}-currentYearOrSemester`}
-                          type="text"
-                          value={student.currentYearOrSemester}
-                          onValueChange={(v) =>
-                            onUpdateStudent(idx, 'currentYearOrSemester', v)
-                          }
-                          placeholder="e.g. 1st Year, 3rd Semester"
-                        />
-                      </FieldShell>
-                    </div>
-
-                    <FieldShell
-                      id={`${prefix}-institutionName`}
-                      label="School / College / University ka naam (Optional)"
-                    >
-                      <LavenderInput
                         id={`${prefix}-institutionName`}
-                        type="text"
-                        value={student.institutionName}
-                        onValueChange={(v) =>
-                          onUpdateStudent(idx, 'institutionName', v)
-                        }
-                        placeholder="School ya college ka naam likhein"
-                        icon={
-                          <Building2 className="w-5 h-5" aria-hidden="true" />
-                        }
-                      />
-                    </FieldShell>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <FieldShell
-                        id={`${prefix}-boardOrUniversity`}
-                        label="Board / University (Optional)"
+                        label={edCfg.institutionLabel}
                       >
                         <LavenderInput
-                          id={`${prefix}-boardOrUniversity`}
+                          id={`${prefix}-institutionName`}
                           type="text"
-                          value={student.boardOrUniversity}
+                          value={student.institutionName}
                           onValueChange={(v) =>
-                            onUpdateStudent(idx, 'boardOrUniversity', v)
+                            onUpdateStudent(idx, 'institutionName', v)
                           }
-                          placeholder="e.g. CBSE, JKBOSE, UP Board, DU"
+                          placeholder={edCfg.institutionPlaceholder}
+                          icon={
+                            <Building2 className="w-5 h-5" aria-hidden="true" />
+                          }
                         />
                       </FieldShell>
+                    )}
 
-                      <FieldShell
-                        id={`${prefix}-expectedPassingYear`}
-                        label="Expected passing year (Optional)"
+                    {(edCfg.showBoardOrUniversity || edCfg.showPassingYear) && (
+                      <div
+                        className={`grid grid-cols-1 ${
+                          edCfg.showBoardOrUniversity && edCfg.showPassingYear
+                            ? 'sm:grid-cols-2'
+                            : ''
+                        } gap-4`}
                       >
-                        <LavenderInput
-                          id={`${prefix}-expectedPassingYear`}
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={4}
-                          value={student.expectedPassingYear}
-                          onValueChange={(v) =>
-                            onUpdateStudent(
-                              idx,
-                              'expectedPassingYear',
-                              v.replace(/\D/g, '').slice(0, 4),
-                            )
-                          }
-                          placeholder="e.g. 2027"
-                        />
-                      </FieldShell>
-                    </div>
+                        {edCfg.showBoardOrUniversity && (
+                          <FieldShell
+                            id={`${prefix}-boardOrUniversity`}
+                            label={edCfg.boardLabel}
+                          >
+                            <LavenderInput
+                              id={`${prefix}-boardOrUniversity`}
+                              type="text"
+                              value={student.boardOrUniversity}
+                              onValueChange={(v) =>
+                                onUpdateStudent(idx, 'boardOrUniversity', v)
+                              }
+                              placeholder={edCfg.boardPlaceholder}
+                            />
+                          </FieldShell>
+                        )}
+
+                        {edCfg.showPassingYear && (
+                          <FieldShell
+                            id={`${prefix}-expectedPassingYear`}
+                            label={edCfg.passingYearLabel}
+                          >
+                            <LavenderInput
+                              id={`${prefix}-expectedPassingYear`}
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={student.expectedPassingYear}
+                              onValueChange={(v) =>
+                                onUpdateStudent(
+                                  idx,
+                                  'expectedPassingYear',
+                                  v.replace(/\D/g, '').slice(0, 4),
+                                )
+                              }
+                              placeholder={edCfg.passingYearPlaceholder}
+                            />
+                          </FieldShell>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Optional Student Contact (Strictly 10-digit cap) */}
@@ -493,6 +526,50 @@ export const StudentCardStep: React.FC<StudentCardStepProps> = ({
                         }
                       />
                     </FieldShell>
+
+                    <div className="rounded-2xl bg-[#FAF7FF] border border-[#DDD6FE] p-4 space-y-4">
+                      <FieldShell
+                        label="Kya student fluently aur confidently English bol sakta hai?"
+                        required
+                        error={errors[`${prefix}_speaksEnglishFluently`]}
+                      >
+                        <RadioOptionGrid
+                          name={`${prefix}_speaksEnglishFluently`}
+                          options={ENGLISH_FLUENCY_OPTIONS}
+                          value={student.speaksEnglishFluently}
+                          onChange={(v) =>
+                            onUpdateStudent(idx, 'speaksEnglishFluently', v)
+                          }
+                          hasError={Boolean(
+                            errors[`${prefix}_speaksEnglishFluently`],
+                          )}
+                          columnsClass="grid-cols-1 sm:grid-cols-3"
+                        />
+                      </FieldShell>
+
+                      {needsEnglishLearningQuestion(
+                        student.speaksEnglishFluently,
+                      ) && (
+                        <FieldShell
+                          label="Kya aap fluently aur confidently English bolna seekhna chahte hain?"
+                          required
+                          error={errors[`${prefix}_wantsToLearnEnglish`]}
+                        >
+                          <RadioOptionGrid
+                            name={`${prefix}_wantsToLearnEnglish`}
+                            options={WANTS_ENGLISH_LEARNING_OPTIONS}
+                            value={student.wantsToLearnEnglish}
+                            onChange={(v) =>
+                              onUpdateStudent(idx, 'wantsToLearnEnglish', v)
+                            }
+                            hasError={Boolean(
+                              errors[`${prefix}_wantsToLearnEnglish`],
+                            )}
+                            columnsClass="grid-cols-1 sm:grid-cols-2"
+                          />
+                        </FieldShell>
+                      )}
+                    </div>
 
                     <FieldShell
                       label="Student ka main goal kya hai?"

@@ -65,6 +65,8 @@ interface ProfileSubmissionBody {
     expectedPassingYear: string;
     studentMobile: string;
     studentEmail: string;
+    speaksEnglishFluently?: string;
+    wantsToLearnEnglish?: string;
   }>;
   interests?: Array<{
     studentIndex: number;
@@ -294,6 +296,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     full_name: string;
     current_education: string;
     age_group: string;
+    speaks_english_fluently: string;
+    wants_to_learn_english: string;
   }> = [];
 
   for (const s of body.studentProfiles) {
@@ -320,6 +324,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           expected_passing_year: s.expectedPassingYear || '',
           student_mobile: s.studentMobile || '',
           student_email: s.studentEmail || '',
+          speaks_english_fluently: s.speaksEnglishFluently || '',
+          wants_to_learn_english: s.wantsToLearnEnglish || '',
         },
       },
     );
@@ -331,6 +337,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         full_name: s.fullName.trim(),
         current_education: s.currentEducation,
         age_group: s.ageGroup,
+        speaks_english_fluently: s.speaksEnglishFluently || '',
+        wants_to_learn_english: s.wantsToLearnEnglish || '',
       });
 
       const matchingInterest = (body.interests || []).find(

@@ -85,9 +85,13 @@ export async function supabaseRequest<T = unknown>(
 
   const headers: Record<string, string> = {
     apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
     'Content-Type': 'application/json',
   };
+  // Legacy Supabase JWT service_role keys require Authorization Bearer;
+  // new opaque sb_secret_* keys authenticate via the apikey header directly.
+  if (serviceKey.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${serviceKey}`;
+  }
   if (options.prefer) {
     headers.Prefer = options.prefer;
   }
@@ -145,6 +149,25 @@ export async function insertLeadToSupabase(
     method: 'POST',
     prefer: 'return=representation',
     body: leadRow,
+    config: deps?.config,
+    fetchFn: deps?.fetchFn,
+  });
+}
+
+export async function insertPopupFormToSupabase(
+  popupRow: {
+    Name: string;
+    'Whatsaap No': string;
+    email: string;
+    'No Students in family': string;
+    'student / parent': string;
+  },
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<Array<{ id: number }>>> {
+  return supabaseRequest<Array<{ id: number }>>('popup%20form', {
+    method: 'POST',
+    prefer: 'return=representation',
+    body: popupRow,
     config: deps?.config,
     fetchFn: deps?.fetchFn,
   });

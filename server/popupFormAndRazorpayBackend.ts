@@ -18,6 +18,7 @@ import {
 } from './makeAutomationService';
 import {
   insertLeadToSupabase,
+  insertPopupFormToSupabase,
   isSupabaseConfigured,
   recordWebhookEventInSupabase,
   upsertSubscriptionToSupabase,
@@ -574,6 +575,19 @@ export class RegistrationService {
         supabaseLeadUuid = sbLead.data[0].id;
         record.lead_code = sbLead.data[0].lead_code || registrationId;
         record.supabase_status = 'saved';
+      } else if (sbLead.status === 404) {
+        // Live project uses the existing "popup form" table — save directly there
+        const popupRes = await insertPopupFormToSupabase(
+          {
+            Name: validated.full_name,
+            'Whatsaap No': validated.whatsapp_e164,
+            email: validated.email,
+            'No Students in family': String(validated.students_in_family),
+            'student / parent': validated.user_type,
+          },
+          { config: deps.supabaseConfig, fetchFn: fetchImpl },
+        );
+        record.supabase_status = popupRes.ok ? 'saved' : 'failed';
       } else {
         record.supabase_status = 'failed';
       }

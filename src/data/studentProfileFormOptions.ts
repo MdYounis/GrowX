@@ -202,6 +202,17 @@ export const STUDENT_WEEKLY_TIME_OPTIONS = [
   '10+ hours',
 ] as const;
 
+export const ENGLISH_FLUENCY_OPTIONS = [
+  'Haan, fluently bol sakta hai',
+  'Thoda bahut bol leta hai',
+  'Nahi, abhi nahi bol pata',
+] as const;
+
+export const WANTS_ENGLISH_LEARNING_OPTIONS = [
+  'Haan, seekhna chahta hai',
+  'Nahi, abhi zarurat nahi',
+] as const;
+
 export const DISABILITY_PRESENCE_OPTIONS = [
   'Haan',
   'Nahi',

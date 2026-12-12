@@ -7,9 +7,11 @@ import {
   buildFamilySheetPayload,
   createEmptyStudent,
   createInitialFamilyProfileDraft,
+  getEducationFieldConfig,
   isValidEmail,
   isValidIndianMobile,
   isValidIndianPin,
+  needsEnglishLearningQuestion,
   sanitizeTenDigitMobileInput,
   validateAllSteps,
   validateStep,
@@ -31,6 +33,8 @@ function buildValidCompleteDraft(): FamilyProfileDraft {
     expectedPassingYear: '2028',
     infoTypes: ['Scholarships', 'Free Courses', 'Competitive Exams'],
     skillsToLearn: ['English Speaking', 'Coding / Programming'],
+    speaksEnglishFluently: 'Thoda bahut bol leta hai',
+    wantsToLearnEnglish: 'Haan, seekhna chahta hai',
     mainGoal: 'Scholarship hasil karna',
     currentSkillLevel: 'Beginner – Abhi seekhna start karna hai',
     weeklyLearningTime: '3–5 hours',
@@ -49,6 +53,8 @@ function buildValidCompleteDraft(): FamilyProfileDraft {
     studentEmail: 'ananya@example.com',
     infoTypes: ['Internships', 'Government Jobs'],
     skillsToLearn: ['Digital Marketing', 'Interview Preparation'],
+    speaksEnglishFluently: 'Haan, fluently bol sakta hai',
+    wantsToLearnEnglish: '',
     mainGoal: 'Internship karna',
     currentSkillLevel: 'Intermediate – Thoda knowledge hai',
     weeklyLearningTime: '6–10 hours',
@@ -189,6 +195,62 @@ test('builds complete normalized 7-tab payload with independent student rows', (
   assert.equal(payload.alternateContacts.length, 1);
   assert.equal(payload.alternateContacts[0].relation, 'Father');
   assert.equal(payload.studentProfiles.length, 2);
+  assert.equal(payload.studentProfiles[0].speaksEnglishFluently, 'Thoda bahut bol leta hai');
+  assert.equal(payload.studentProfiles[0].wantsToLearnEnglish, 'Haan, seekhna chahta hai');
+  assert.equal(payload.studentProfiles[1].speaksEnglishFluently, 'Haan, fluently bol sakta hai');
+  assert.equal(payload.studentProfiles[1].wantsToLearnEnglish, '');
   assert.equal(payload.interests.length, 2);
   assert.equal(payload.consentRecords.confirmSingleConsent, true);
 });
+
+test('getEducationFieldConfig shows only relevant fields per education level', () => {
+  const class12 = getEducationFieldConfig('Class 12');
+  assert.equal(class12.showStream, true);
+  assert.equal(class12.showCourseName, false);
+  assert.equal(class12.showYearOrSemester, false);
+  assert.equal(class12.showInstitution, true);
+  assert.equal(class12.showBoardOrUniversity, true);
+  assert.equal(class12.showPassingYear, true);
+
+  const junior = getEducationFieldConfig('Nursery / LKG / UKG');
+  assert.equal(junior.showStream, false);
+  assert.equal(junior.showCourseName, false);
+  assert.equal(junior.showYearOrSemester, false);
+  assert.equal(junior.showPassingYear, false);
+  assert.equal(junior.showInstitution, true);
+
+  const ug = getEducationFieldConfig('Graduation (UG)');
+  assert.equal(ug.showStream, false);
+  assert.equal(ug.showCourseName, true);
+  assert.equal(ug.showYearOrSemester, true);
+  assert.equal(ug.showInstitution, true);
+  assert.equal(ug.showPassingYear, true);
+
+  const notStudying = getEducationFieldConfig('Abhi padhai nahi kar raha');
+  assert.equal(notStudying.showStream, false);
+  assert.equal(notStudying.showCourseName, false);
+  assert.equal(notStudying.showYearOrSemester, false);
+  assert.equal(notStudying.showInstitution, false);
+  assert.equal(notStudying.showBoardOrUniversity, false);
+  assert.equal(notStudying.showPassingYear, false);
+});
+
+test('English fluency validation requires follow-up learning choice only when not already fluent', () => {
+  assert.equal(needsEnglishLearningQuestion('Haan, fluently bol sakta hai'), false);
+  assert.equal(needsEnglishLearningQuestion('Thoda bahut bol leta hai'), true);
+  assert.equal(needsEnglishLearningQuestion('Nahi, abhi nahi bol pata'), true);
+
+  const draft = buildValidCompleteDraft();
+  draft.students[0].speaksEnglishFluently = 'Nahi, abhi nahi bol pata';
+  draft.students[0].wantsToLearnEnglish = '';
+  const missingFollowUp = validateStep(3, draft);
+  assert.equal(missingFollowUp.valid, false);
+  assert.ok(missingFollowUp.errors.student_0_wantsToLearnEnglish);
+
+  draft.students[0].speaksEnglishFluently = 'Haan, fluently bol sakta hai';
+  draft.students[0].wantsToLearnEnglish = 'Haan, seekhna chahta hai';
+  assert.equal(validateStep(3, draft).valid, true);
+  const payload = buildFamilySheetPayload(draft);
+  assert.equal(payload.studentProfiles[0].wantsToLearnEnglish, '');
+});
+

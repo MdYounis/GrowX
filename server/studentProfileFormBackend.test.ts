@@ -171,6 +171,7 @@ test('saveFamilyProfileSubmission assigns distinct Family ID and distinct Studen
       storageFilePath: tmpFile,
       verifiedMemberId: 'GRX-MEM-00009',
       verifiedLeadId: 'GRX-LEAD-00009',
+      supabaseConfig: { url: '', serviceRoleKey: '' },
       makeConfig: {
         profileWebhookUrl: 'https://hook.eu2.make.com/test-profile-scenario',
         webhookSecret: 'test_make_secret',
@@ -191,3 +192,74 @@ test('saveFamilyProfileSubmission assigns distinct Family ID and distinct Studen
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('saveFamilyProfileSubmission writes exact live Supabase schema for families, alternate_contacts, students, and disability_support', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'growx-sb-profile-test-'));
+  const tmpFile = path.join(tmpDir, 'family-profiles.json');
+  const calls: Array<{ url: string; body: unknown; headers: Record<string, string> }> = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    const headers = (init?.headers || {}) as Record<string, string>;
+    calls.push({ url, body, headers });
+
+    if (url.endsWith('/rest/v1/families')) {
+      return new Response(
+        JSON.stringify([{ id: 'fam-uuid-1', family_code: 'GRX-FAM-00001' }]),
+        { status: 201 },
+      );
+    }
+    if (url.endsWith('/rest/v1/students')) {
+      return new Response(
+        JSON.stringify([{ id: `stu-uuid-${calls.length}` }]),
+        { status: 201 },
+      );
+    }
+    return new Response(JSON.stringify([{ id: 'ok-uuid' }]), { status: 201 });
+  };
+
+  try {
+    const payload = makeMultiStudentPayload();
+    payload.studentProfiles[0].speaksEnglishFluently = 'Thoda bahut bol leta hai';
+    payload.studentProfiles[0].wantsToLearnEnglish = 'Haan, seekhna chahta hai';
+
+    const outcome = await saveFamilyProfileSubmission(payload, {
+      storageFilePath: tmpFile,
+      verifiedMemberId: 'GRX-MEM-00099',
+      supabaseConfig: {
+        url: 'https://example-project.supabase.co',
+        serviceRoleKey: 'sb_secret_mock_key_1234567890abcdef',
+      },
+      makeConfig: {},
+      fetchFn: mockFetch,
+    });
+
+    assert.equal(outcome.syncedToSupabase, true);
+    assert.equal(calls.length, 5); // families + alternate_contacts + 2 students + disability_support
+    // New sb_secret_* key uses apikey header without Authorization Bearer
+    assert.equal(calls[0].headers.apikey, 'sb_secret_mock_key_1234567890abcdef');
+    assert.equal(calls[0].headers.Authorization, undefined);
+
+    const famBody = calls[0].body as Record<string, unknown>;
+    assert.equal(famBody.total_students_in_family, '2');
+    assert.equal(famBody.consent_accepted, true);
+    assert.equal(famBody.wants_courses_and_offers, false);
+
+    const altBody = calls[1].body as Array<Record<string, unknown>>;
+    assert.equal(altBody[0].allow_automated_messaging, false);
+    assert.equal(altBody[0].has_whatsapp, true);
+
+    const stu1Body = calls[2].body as Record<string, unknown>;
+    assert.equal(stu1Body.expected_passing_year, 2027);
+    assert.equal(stu1Body.english_fluency_level, 'Thoda bahut bol leta hai');
+    assert.equal(stu1Body.wants_to_learn_english, 'Haan, seekhna chahta hai');
+
+    const disBody = calls[4].body as Record<string, unknown>;
+    assert.equal(calls[4].url.endsWith('/rest/v1/disability_support'), true);
+    assert.equal(disBody.wants_disability_scheme_updates, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

@@ -6,7 +6,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Copy,
   GraduationCap,
   HeartHandshake,
   Loader2,
@@ -43,6 +42,8 @@ import {
   buildFamilySheetPayload,
   createEmptyStudent,
   createInitialFamilyProfileDraft,
+  getEducationFieldConfig,
+  needsEnglishLearningQuestion,
   sanitizeTenDigitMobileInput,
   validateAllSteps,
   validateStep,
@@ -142,7 +143,6 @@ export const FamilyProfileFormPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submittedConfirmation, setSubmittedConfirmation] =
     useState<SubmittedProfileConfirmation | null>(null);
-  const [copiedId, setCopiedId] = useState<boolean>(false);
   const [studentImgFailed, setStudentImgFailed] = useState<boolean>(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string>('');
 
@@ -224,12 +224,35 @@ export const FamilyProfileFormPage: React.FC = () => {
     value: StudentProfileEntry[K],
   ) => {
     setDraft((prev) => {
-      const nextStudents = prev.students.map((s, i) =>
-        i === idx ? { ...s, [field]: value } : s,
-      );
+      const nextStudents = prev.students.map((s, i) => {
+        if (i !== idx) return s;
+        const updated = { ...s, [field]: value };
+        if (field === 'currentEducation') {
+          const cfg = getEducationFieldConfig(String(value));
+          if (!cfg.showStream) updated.class11Or12Stream = '';
+          if (!cfg.showCourseName) updated.collegeCourseName = '';
+          if (!cfg.showYearOrSemester) updated.currentYearOrSemester = '';
+          if (!cfg.showInstitution) updated.institutionName = '';
+          if (!cfg.showBoardOrUniversity) updated.boardOrUniversity = '';
+          if (!cfg.showPassingYear) updated.expectedPassingYear = '';
+        }
+        if (
+          field === 'speaksEnglishFluently' &&
+          !needsEnglishLearningQuestion(String(value))
+        ) {
+          updated.wantsToLearnEnglish = '';
+        }
+        return updated;
+      });
       return { ...prev, students: nextStudents };
     });
     clearErrorKey(`student_${idx}_${String(field)}`);
+    if (field === 'currentEducation') {
+      clearErrorKey(`student_${idx}_class11Or12Stream`);
+    }
+    if (field === 'speaksEnglishFluently') {
+      clearErrorKey(`student_${idx}_wantsToLearnEnglish`);
+    }
   };
 
   const toggleStudentArray = (
@@ -447,17 +470,6 @@ export const FamilyProfileFormPage: React.FC = () => {
   const activeStepMeta = PROFILE_FORM_STEPS[currentStep - 1];
   const progressPercent = Math.round((currentStep / TOTAL_FORM_STEPS) * 100);
 
-  const handleCopyFamilyId = async () => {
-    if (!submittedConfirmation) return;
-    try {
-      await navigator.clipboard.writeText(submittedConfirmation.familyId);
-      setCopiedId(true);
-      window.setTimeout(() => setCopiedId(false), 2000);
-    } catch {
-      // Clipboard API unavailable
-    }
-  };
-
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-gradient-to-b from-[#F5F3FF] via-[#FAF6FF] to-[#EFE8FF] py-5 sm:py-8 px-3 sm:px-6">
       {/* Subtle GrowX Lavender Ambient Glows */}
@@ -556,12 +568,12 @@ export const FamilyProfileFormPage: React.FC = () => {
           {/* WHITE FORM BODY / POST-SUBMIT CONFIRMATION */}
           <div className="relative z-10 -mt-2 rounded-t-[24px] bg-white px-4 sm:px-8 pt-5 sm:pt-7 pb-7 sm:pb-8 shadow-[0_-10px_28px_-14px_rgba(109,40,217,0.16)]">
             {submittedConfirmation ? (
-              /* INLINE POST-SUBMIT THANK YOU NOTIFICATION */
+              /* INLINE POST-SUBMIT PROFILE COMPLETION CONFIRMATION (GrowX Brand Purple — Distinct from Payment Thank You Page) */
               <section
                 aria-live="polite"
                 className="py-4 sm:py-6 flex flex-col items-center text-center space-y-5"
               >
-                <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-[#DCFCE7] text-[#16A34A] shadow-sm">
+                <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#F3E8FF] to-[#EDE9FE] border border-[#DDD6FE] text-[#6D28D9] shadow-[0_8px_20px_-6px_rgba(109,40,217,0.28)]">
                   <CheckCircle2
                     className="w-9 h-9"
                     strokeWidth={2.2}
@@ -570,11 +582,11 @@ export const FamilyProfileFormPage: React.FC = () => {
                 </span>
 
                 <div className="space-y-2 max-w-xl">
-                  <p className="text-sm font-bold text-[#16A34A]">
-                    Profile Successfully Saved
+                  <p className="text-sm font-bold text-[#6D28D9]">
+                    All Set • Profile Successfully Saved
                   </p>
                   <h2 className="text-2xl sm:text-3xl font-extrabold text-[#2D1B69] tracking-tight">
-                    Thank You, {submittedConfirmation.registeredName}!
+                    Profile Complete Ho Gaya, {submittedConfirmation.registeredName}!
                   </h2>
                   <p className="text-[15px] sm:text-base leading-relaxed text-[#2D1B69]/90">
                     Aapka GrowX Family &amp; Student Profile successfully save
@@ -585,44 +597,14 @@ export const FamilyProfileFormPage: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Generated Family ID Card */}
-                <div className="w-full max-w-md rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE] p-5 space-y-3">
-                  <p className="text-xs sm:text-[13px] font-bold text-[#6D28D9]">
-                    Aapka Generated Family ID
-                  </p>
-                  <div className="flex items-center justify-center gap-3">
-                    <span
-                      data-testid="generated-family-id"
-                      className="font-mono text-2xl sm:text-3xl font-extrabold tracking-wide text-[#2D1B69]"
-                    >
-                      {submittedConfirmation.familyId}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyFamilyId}
-                      aria-label="Copy Family ID"
-                      className="inline-flex items-center gap-1 rounded-full border border-[#DDD6FE] bg-white px-3 py-1.5 text-xs font-bold text-[#6D28D9] hover:bg-[#EFE6FF] transition-colors cursor-pointer"
-                    >
-                      {copiedId ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-[#16A34A]" />
-                          <span className="text-[#16A34A]">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="pt-2 border-t border-[#DDD6FE] grid grid-cols-2 gap-2 text-xs sm:text-[13px] text-[#2D1B69]/80">
+                {/* Clean Member Summary Card (Internal Family ID kept strictly backend/CRM-only) */}
+                <div className="w-full max-w-md rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE] p-5">
+                  <div className="grid grid-cols-2 gap-3 text-xs sm:text-[13.5px] text-[#2D1B69]/80">
                     <div>
                       <span className="block text-[#6D28D9] font-semibold">
                         Registered WhatsApp
                       </span>
-                      <span className="font-bold text-[#2D1B69]">
+                      <span className="mt-0.5 block font-bold text-[#2D1B69]">
                         +91 {submittedConfirmation.registeredWhatsapp}
                       </span>
                     </div>
@@ -630,7 +612,7 @@ export const FamilyProfileFormPage: React.FC = () => {
                       <span className="block text-[#6D28D9] font-semibold">
                         Students Added
                       </span>
-                      <span className="font-bold text-[#2D1B69]">
+                      <span className="mt-0.5 block font-bold text-[#2D1B69]">
                         {submittedConfirmation.studentCount}{' '}
                         {submittedConfirmation.studentCount === 1
                           ? 'Student'
@@ -714,7 +696,7 @@ export const FamilyProfileFormPage: React.FC = () => {
                               isActive
                                 ? 'bg-gradient-to-r from-[#6D28D9] to-[#9333EA] text-white'
                                 : isCompleted
-                                  ? 'bg-[#16A34A] text-white'
+                                  ? 'bg-[#6D28D9] text-white'
                                   : 'bg-[#EDE9FE] text-[#6D28D9]'
                             }`}
                           >

@@ -1,0 +1,27 @@
+[
+  {
+    "registration_id": "GX-9F62768A",
+    "lead_code": "GX-9F62768A",
+    "sheet_name": "Popup Leads",
+    "payment_status": "pending_payment",
+    "membership_active": false,
+    "full_name": "GrowX Test User",
+    "email": "test.connection@wavorzservices.com",
+    "country_code": "+91",
+    "whatsapp_number": "9876543210",
+    "whatsapp_e164": "+919876543210",
+    "students_in_family": "2",
+    "user_type": "parent",
+    "marketing_consent": true,
+    "marketing_consent_timestamp": "2026-12-12T06:50:31.238Z",
+    "submission_timestamp": "2026-12-12T06:50:31.238Z",
+    "landing_page_source": "connection_test",
+    "utm_source": "",
+    "utm_medium": "",
+    "utm_campaign": "",
+    "utm_term": "",
+    "utm_content": "",
+    "popup_sheet_status": "not_configured",
+    "saved_at": "2026-12-12T06:50:31.239Z"
+  }
+]
