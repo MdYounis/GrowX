@@ -12,6 +12,13 @@ import {
   supabaseRequest,
   type SupabaseConfig,
 } from './supabaseStore';
+import {
+  getWelcomeNotificationConfigFromEnv,
+  sendProfileCompletionWelcomeEmail,
+  type ChannelDeliveryStatus,
+  type WelcomeNotificationConfig,
+  type WelcomeNotificationDeps,
+} from './welcomeNotificationService';
 
 export interface FamilyProfileSubmissionInput extends NormalizedFamilySheetPayload {
   profile_token?: string;
@@ -36,6 +43,8 @@ export interface SaveFamilyProfileDeps {
   googleSheetsWebAppUrl?: string;
   supabaseConfig?: SupabaseConfig;
   makeConfig?: MakeScenarioConfig;
+  welcomeNotificationConfig?: WelcomeNotificationConfig;
+  sendMailFn?: WelcomeNotificationDeps['sendMailFn'];
   fetchFn?: typeof fetch;
   verifiedMemberId?: string | null;
   verifiedLeadId?: string | null;
@@ -138,6 +147,7 @@ export async function saveFamilyProfileSubmission(
   syncedToSupabase: boolean;
   syncedToMake: boolean;
   syncedToGoogleSheets: boolean;
+  welcomeEmailStatus: ChannelDeliveryStatus;
 }> {
   const storageFilePath = deps.storageFilePath ?? DEFAULT_PROFILES_FILE;
   const fetchImpl = deps.fetchFn ?? fetch;
@@ -372,6 +382,27 @@ export async function saveFamilyProfileSubmission(
   });
   writeStoredProfiles(storageFilePath, existing);
 
+  // 4. Automatically send Welcome Email upon Detailed Profile completion (when SMTP is enabled)
+  const recipientEmail =
+    payload.families.registeredEmail?.trim() ||
+    payload.studentProfiles.find((s) => s.studentEmail?.trim())?.studentEmail?.trim() ||
+    '';
+  const emailConfig =
+    deps.welcomeNotificationConfig ?? getWelcomeNotificationConfigFromEnv();
+  const welcomeEmailStatus = await sendProfileCompletionWelcomeEmail(
+    {
+      full_name: payload.families.registeredName,
+      email: recipientEmail,
+      member_id: memberId,
+      family_id: familyId,
+      student_names: payload.studentProfiles.map((s) => s.fullName).filter(Boolean),
+      student_count: payload.studentProfiles.length,
+      preferred_language: payload.communicationPreferences.preferredLanguage,
+    },
+    emailConfig,
+    { sendMailFn: deps.sendMailFn },
+  );
+
   return {
     success: true,
     familyId,
@@ -380,5 +411,6 @@ export async function saveFamilyProfileSubmission(
     syncedToSupabase,
     syncedToMake,
     syncedToGoogleSheets: syncedToGoogleSheets || syncedToMake,
+    welcomeEmailStatus,
   };
 }

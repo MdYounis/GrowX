@@ -201,6 +201,11 @@ async function startServer() {
     const hasRzSecret = Boolean(process.env.RAZORPAY_KEY_SECRET?.trim());
     const hasRzPlan = Boolean(process.env.RAZORPAY_PLAN_ID?.trim());
     const hasRzWebhook = Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim());
+    const hasSmtp = Boolean(
+      process.env.EMAIL_SMTP_HOST?.trim() &&
+        process.env.EMAIL_SMTP_USER?.trim() &&
+        process.env.EMAIL_SMTP_PASS?.trim(),
+    );
     res.json({
       status: 'ok',
       service: 'growx-landing',
@@ -209,6 +214,7 @@ async function startServer() {
       razorpay_plan_configured: hasRzPlan,
       razorpay_webhook_configured: hasRzWebhook,
       email_enabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
+      smtp_configured: hasSmtp,
       sms_enabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
     });
   });
@@ -263,6 +269,7 @@ async function startServer() {
         {
           verifiedMemberId,
           verifiedLeadId,
+          welcomeNotificationConfig: getWelcomeNotificationConfigFromEnv(),
         },
       );
       res.status(200).json(outcome);

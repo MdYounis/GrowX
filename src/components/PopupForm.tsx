@@ -904,7 +904,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
               /* VERIFIED EXISTING GROWX MEMBER STATE — Never double-charges! */
               <div className="py-2 space-y-5" role="status" aria-live="polite">
                 <div className="flex flex-col items-center text-center">
-                  <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 mb-3">
+                  <span className="inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#EDE9FE] text-[#6D28D9] mb-3">
                     <CheckCircle2 className="w-8 h-8" strokeWidth={2.2} aria-hidden="true" />
                   </span>
                   <h3 className="text-xl sm:text-2xl font-extrabold text-[#30145C]">
@@ -930,9 +930,9 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-2xl bg-[#F4FBF7] border border-emerald-200 p-4 space-y-2 text-xs sm:text-[13.5px] leading-relaxed text-[#1F2937]">
-                  <div className="flex items-center gap-2 font-bold text-emerald-800">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                <div className="rounded-2xl bg-[#F8F5FF] border border-[#DDD6FE] p-4 space-y-2 text-xs sm:text-[13.5px] leading-relaxed text-[#2B2040]">
+                  <div className="flex items-center gap-2 font-bold text-[#30145C]">
+                    <ShieldCheck className="w-4 h-4 text-[#6D28D9] shrink-0" aria-hidden="true" />
                     <span>
                       {submittedRecord.profile_completed
                         ? 'Status: Active GrowX Member • Detailed Profile Completed'
@@ -952,11 +952,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                     href={submittedRecord.redirect_url}
                     className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)]"
                   >
-                    <span>
-                      {submittedRecord.profile_completed
-                        ? 'View Membership Confirmation & Profile'
-                        : 'Continue to Thank You & Complete Profile'}
-                    </span>
+                    <span>Complete Profile</span>
                     <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
                   </a>
                 )}

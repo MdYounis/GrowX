@@ -73,6 +73,7 @@ interface SubmittedProfileConfirmation {
   familyId: string;
   registeredName: string;
   registeredWhatsapp: string;
+  registeredEmail: string;
   studentCount: number;
   syncedToGoogleSheets: boolean;
 }
@@ -442,6 +443,7 @@ export const FamilyProfileFormPage: React.FC = () => {
         familyId,
         registeredName: payload.families.registeredName,
         registeredWhatsapp: payload.families.registeredWhatsapp,
+        registeredEmail: payload.families.registeredEmail || '',
         studentCount: payload.studentProfiles.length,
         syncedToGoogleSheets,
       });
@@ -590,15 +592,50 @@ export const FamilyProfileFormPage: React.FC = () => {
                   </h2>
                   <p className="text-[15px] sm:text-base leading-relaxed text-[#2D1B69]/90">
                     Aapka GrowX Family &amp; Student Profile successfully save
-                    ho gaya hai! Ab aap yeh page safely close/leave kar sakte
-                    hain. Aapko aur aapke family students ko ab WhatsApp par
-                    relevant scholarships, courses aur opportunities ki
+                    ho gaya hai! Ab aap yeh page safely close/exit kar sakte
+                    hain. Aapko aur aapke family students ko ab aapki profile
+                    aur interests ke according WhatsApp aur Email par relevant
+                    scholarships, courses aur opportunities ki personalised
                     notifications milni shuru ho jayengi.
                   </p>
                 </div>
 
+                {/* Short Welcome Email Inbox & Spam Check Reminder */}
+                <div className="w-full max-w-xl rounded-2xl bg-[#FAF5FF] border border-[#DDD6FE] p-4 sm:p-5 text-left space-y-2">
+                  <div className="flex items-center gap-2.5 text-sm sm:text-[15px] font-extrabold text-[#2D1B69]">
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#EDE9FE] text-[#6D28D9] shrink-0">
+                      <Mail className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span>Check Your Welcome Email Now</span>
+                  </div>
+                  <p className="text-xs sm:text-[13.5px] leading-relaxed text-[#2D1B69]/85">
+                    Aapke registered email
+                    {submittedConfirmation.registeredEmail ? (
+                      <>
+                        {' '}
+                        (
+                        <strong className="text-[#6D28D9] break-all">
+                          {submittedConfirmation.registeredEmail}
+                        </strong>
+                        )
+                      </>
+                    ) : null}{' '}
+                    par GrowX ki taraf se <strong>Welcome Email</strong> aayega.
+                    Kripya abhi apna email check karein —{' '}
+                    <strong className="text-[#2D1B69]">All Inboxes</strong> aur{' '}
+                    <strong className="text-[#2D1B69]">Spam folder</strong> dono
+                    check karein. Agar email Spam mein aaya ho, toh usse{' '}
+                    <strong className="text-[#6D28D9]">
+                      &ldquo;Report as Not Spam&rdquo;
+                    </strong>{' '}
+                    zaroor karein taaki future mein GrowX ki saari emails seedha
+                    aapke Primary Inbox mein aayein aur aap unka easily access
+                    le sakein.
+                  </p>
+                </div>
+
                 {/* Clean Member Summary Card (Internal Family ID kept strictly backend/CRM-only) */}
-                <div className="w-full max-w-md rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE] p-5">
+                <div className="w-full max-w-xl rounded-2xl bg-[#F5F3FF] border border-[#DDD6FE] p-5">
                   <div className="grid grid-cols-2 gap-3 text-xs sm:text-[13.5px] text-[#2D1B69]/80">
                     <div>
                       <span className="block text-[#6D28D9] font-semibold">
@@ -645,7 +682,7 @@ export const FamilyProfileFormPage: React.FC = () => {
                     </span>
                     <div className="flex items-center gap-3">
                       {draftSavedAt && (
-                        <span className="text-xs font-medium text-[#16A34A]">
+                        <span className="text-xs font-medium text-[#6D28D9]">
                           Draft {draftSavedAt.toLowerCase()}
                         </span>
                       )}

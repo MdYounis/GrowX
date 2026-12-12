@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildProfileCompletionWelcomeEmailContent,
   buildWelcomeEmailContent,
   buildWelcomeProfileUrl,
   normalizeWhatsAppDigits,
+  sendProfileCompletionWelcomeEmail,
   sendWelcomeNotifications,
   type WelcomeMemberDetails,
 } from './welcomeNotificationService';
@@ -201,3 +203,113 @@ test('RegistrationService deduplicates welcome dispatch across callback + webhoo
   assert.equal(freshService.claimWelcomeDispatch(afterRestart.welcome_member!), true);
   assert.equal(freshService.claimWelcomeDispatch(afterRestart.welcome_member!), false);
 });
+
+test('buildProfileCompletionWelcomeEmailContent sanitizes headers, escapes HTML, and includes Not-Spam inbox guidance', () => {
+  const email = buildProfileCompletionWelcomeEmailContent(
+    {
+      full_name: 'Mohd <script>alert(1)</script> Younis\r\nBcc: bad@evil.com',
+      email: 'younismd93@gmail.com',
+      member_id: 'GRX-MEM-00001',
+      family_id: 'GRX-FAM-00001',
+      student_names: ['Ayaan <b>Khan</b>', 'Zara'],
+      student_count: 2,
+    },
+    'https://wavorzservices.com',
+  );
+
+  assert.equal(email.subject.includes('\r'), false);
+  assert.equal(email.subject.includes('\n'), false);
+  assert.equal(email.html.includes('<script>'), false);
+  assert.ok(email.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(email.html.includes('Ayaan &lt;b&gt;Khan&lt;/b&gt;'));
+  assert.ok(email.html.includes('GRX-MEM-00001'));
+  assert.ok(email.html.includes('Not Spam'));
+  assert.ok(email.text.includes('Not Spam'));
+});
+
+test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP config, sends on enabled SMTP, and handles failures safely', async () => {
+  const details = {
+    full_name: 'Mohd Younis',
+    email: 'younismd93@gmail.com',
+    member_id: 'GRX-MEM-00001',
+    family_id: 'GRX-FAM-00001',
+    student_names: ['Ayaan'],
+    student_count: 1,
+  };
+
+  // 1. Disabled by default
+  const disabledStatus = await sendProfileCompletionWelcomeEmail(details, {
+    emailEnabled: false,
+    smtpHost: 'smtp.hostinger.com',
+    smtpUser: 'support@wavorzservices.com',
+    smtpPass: 'secret',
+  });
+  assert.equal(disabledStatus, 'disabled');
+
+  // 2. Missing SMTP credentials or invalid recipient email -> not_configured
+  const missingSmtp = await sendProfileCompletionWelcomeEmail(details, {
+    emailEnabled: true,
+    smtpHost: '',
+    smtpUser: '',
+    smtpPass: '',
+  });
+  assert.equal(missingSmtp, 'not_configured');
+
+  const badEmail = await sendProfileCompletionWelcomeEmail(
+    { ...details, email: 'not-an-email' },
+    {
+      emailEnabled: true,
+      smtpHost: 'smtp.hostinger.com',
+      smtpUser: 'support@wavorzservices.com',
+      smtpPass: 'secret',
+    },
+  );
+  assert.equal(badEmail, 'not_configured');
+
+  // 3. Enabled & configured -> sends welcome email over TLS port 465
+  let sentTo = '';
+  let sentSubject = '';
+  let sentSecure = false;
+  const sentStatus = await sendProfileCompletionWelcomeEmail(
+    details,
+    {
+      appUrl: 'https://wavorzservices.com',
+      emailEnabled: true,
+      smtpHost: 'smtp.hostinger.com',
+      smtpPort: 465,
+      smtpUser: 'support@wavorzservices.com',
+      smtpPass: 'app-pass',
+      emailFrom: 'GrowX by Wavorz Services <support@wavorzservices.com>',
+    },
+    {
+      sendMailFn: async (opts) => {
+        sentTo = opts.to;
+        sentSubject = opts.subject;
+        sentSecure = opts.secure;
+      },
+    },
+  );
+  assert.equal(sentStatus, 'sent');
+  assert.equal(sentTo, 'younismd93@gmail.com');
+  assert.equal(sentSecure, true);
+  assert.ok(sentSubject.includes('Welcome to GrowX'));
+
+  // 4. Transporter failure returns failed without throwing
+  const failStatus = await sendProfileCompletionWelcomeEmail(
+    details,
+    {
+      emailEnabled: true,
+      smtpHost: 'smtp.hostinger.com',
+      smtpPort: 465,
+      smtpUser: 'support@wavorzservices.com',
+      smtpPass: 'bad-pass',
+    },
+    {
+      sendMailFn: async () => {
+        throw new Error('SMTP auth rejected');
+      },
+    },
+  );
+  assert.equal(failStatus, 'failed');
+});
+

@@ -24,6 +24,16 @@ export interface WelcomeMemberDetails {
   is_alternate_contact?: boolean;
 }
 
+export interface ProfileCompletionEmailDetails {
+  full_name: string;
+  email: string;
+  member_id?: string | null;
+  family_id?: string | null;
+  student_names?: string[];
+  student_count?: number;
+  preferred_language?: string;
+}
+
 export interface WelcomeNotificationConfig {
   appUrl?: string;
   /** Future integration flag — MUST default to false per GrowX approved architecture */
@@ -233,6 +243,123 @@ export function buildWelcomeEmailContent(
                     </td>
                   </tr>
                 </table>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+/**
+ * Builds the automated Welcome Email sent right after a customer completes
+ * their Detailed Family & Student Profile Form.
+ * Strictly escapes all user-supplied strings and NEVER includes disability or alternate contact data.
+ */
+export function buildProfileCompletionWelcomeEmailContent(
+  details: ProfileCompletionEmailDetails,
+  appUrl?: string,
+): { subject: string; text: string; html: string } {
+  const origin = resolveSafePublicOrigin(appUrl);
+  const safeNameText = sanitizeHeaderText(details.full_name || 'Member', 100);
+  const safeNameHtml = escapeHtml(safeNameText);
+  const cleanedStudents = (details.student_names || [])
+    .map((n) => sanitizeHeaderText(n, 80))
+    .filter(Boolean)
+    .slice(0, 10);
+  const studentCount = Math.max(
+    1,
+    details.student_count || cleanedStudents.length || 1,
+  );
+  const safeMemberIdText = details.member_id
+    ? sanitizeHeaderText(details.member_id, 80)
+    : '';
+  const safeMemberIdHtml = escapeHtml(safeMemberIdText);
+  const safeOriginHtml = escapeHtml(origin);
+
+  const subject = sanitizeHeaderText(
+    `Welcome to GrowX, ${safeNameText}! Your Personalised Profile Is Active`,
+    160,
+  );
+
+  const studentSummaryText =
+    cleanedStudents.length > 0
+      ? `Students Registered (${studentCount}): ${cleanedStudents.join(', ')}`
+      : `Students Registered: ${studentCount}`;
+
+  const text = [
+    `Namaste ${safeNameText},`,
+    '',
+    'Welcome to GrowX by Wavorz Services! Aapki Detailed Family & Student Profile successfully complete aur save ho gayi hai.',
+    ...(safeMemberIdText ? [`Member ID: ${safeMemberIdText}`] : []),
+    studentSummaryText,
+    '',
+    'Ab aapko aur aapki family ke students ko aapki profile, education aur interests ke according personalised scholarships, internships, skill courses aur growth opportunities ke alerts milenge.',
+    '',
+    'Important Tip: Agar yeh email aapke Spam ya Promotions folder mein aaya ho, toh kripya isse "Not Spam" mark kar dein ya support@wavorzservices.com ko apni contacts list mein save kar lein — taaki future mein GrowX ki saari important notifications seedha aapke Primary Inbox mein aayein.',
+    '',
+    `Visit GrowX: ${origin}`,
+    'Need help? Email us at support@wavorzservices.com',
+    '',
+    'Warm regards,',
+    'Team GrowX by Wavorz Services',
+  ].join('\n');
+
+  const studentListHtml =
+    cleanedStudents.length > 0
+      ? `<div style="margin-top:6px;"><strong>Students Added (${studentCount}):</strong> ${cleanedStudents.map((s) => escapeHtml(s)).join(', ')}</div>`
+      : `<div style="margin-top:6px;"><strong>Students Added:</strong> ${studentCount}</div>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Welcome to GrowX</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#F5F3FF;font-family:Inter,Arial,Helvetica,sans-serif;color:#1F1638;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F5F3FF;padding:24px 12px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #DDD6FE;border-radius:20px;overflow:hidden;">
+            <tr>
+              <td style="background:linear-gradient(135deg,#2D1B69 0%,#6D28D9 60%,#9333EA 100%);padding:28px 24px;text-align:center;color:#FFFFFF;">
+                <div style="font-size:26px;font-weight:800;letter-spacing:-0.02em;">GrowX</div>
+                <div style="font-size:12px;opacity:0.92;margin-top:4px;">by Wavorz Services &bull; Learn &bull; Apply &bull; Earn &bull; Grow</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 24px;">
+                <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#2D1B69;">Welcome to GrowX, ${safeNameHtml}!</h1>
+                <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#3B2F5C;">
+                  Aapki <strong>GrowX Membership</strong> aur <strong>Detailed Family &amp; Student Profile</strong> dono successfully active ho gayi hain.
+                </p>
+                <div style="background-color:#F5F3FF;border:1px solid #DDD6FE;border-radius:14px;padding:16px 18px;margin:0 0 20px;font-size:14px;line-height:1.6;color:#2D1B69;">
+                  ${safeMemberIdHtml ? `<div><strong>Member ID:</strong> <span style="font-family:monospace;">${safeMemberIdHtml}</span></div>` : ''}
+                  ${studentListHtml}
+                </div>
+                <p style="margin:0 0 18px;font-size:14.5px;line-height:1.65;color:#3B2F5C;">
+                  Ab aapko aapki profile aur interests ke according <strong>personalised scholarships, skill courses, internships, aur growth opportunities</strong> ki timely notifications milengi.
+                </p>
+                <div style="background-color:#FAF5FF;border-left:4px solid #6D28D9;border-radius:10px;padding:14px 16px;margin:0 0 22px;font-size:13.5px;line-height:1.6;color:#2D1B69;">
+                  <strong>Quick Tip for Future Alerts:</strong> Agar yeh email aapko Spam ya Promotions mein mila ho, toh kripya isse <strong>&ldquo;Not Spam&rdquo;</strong> mark karein taaki GrowX ki saari future updates seedha aapke Primary Inbox mein aayein.
+                </div>
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:22px auto 12px;">
+                  <tr>
+                    <td align="center" style="border-radius:999px;background-color:#6D28D9;">
+                      <a href="${safeOriginHtml}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 28px;font-size:14.5px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:999px;">
+                        Explore GrowX &rarr;
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:18px 0 0;font-size:12.5px;line-height:1.6;color:#5B4E80;text-align:center;">
+                  Need help? Write to us at <a href="mailto:support@wavorzservices.com" style="color:#6D28D9;font-weight:600;text-decoration:none;">support@wavorzservices.com</a>
+                </p>
               </td>
             </tr>
           </table>
@@ -485,6 +612,69 @@ export async function sendWelcomeNotifications(
     email,
     sms: smsStatus,
   };
+}
+
+/**
+ * Dispatches the automated Welcome Email right after a customer completes
+ * their Detailed Family & Student Profile Form.
+ * Requires `ENABLE_EMAIL_NOTIFICATIONS=true` and server-side SMTP env vars.
+ */
+export async function sendProfileCompletionWelcomeEmail(
+  details: ProfileCompletionEmailDetails,
+  config: WelcomeNotificationConfig,
+  deps: Pick<WelcomeNotificationDeps, 'sendMailFn'> = {},
+): Promise<ChannelDeliveryStatus> {
+  if (config.emailEnabled !== true) {
+    return 'disabled';
+  }
+
+  const smtpHost = config.smtpHost?.trim();
+  const smtpUser = config.smtpUser?.trim();
+  const smtpPass = config.smtpPass?.trim();
+  const recipientEmail = sanitizeHeaderText(details.email || '', 160);
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail);
+
+  if (!smtpHost || !smtpUser || !smtpPass || !emailValid) {
+    return 'not_configured';
+  }
+
+  const parsedPort = Number(config.smtpPort) || 465;
+  const port =
+    Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+      ? parsedPort
+      : 465;
+  const secure = port === 465;
+  const fromHeader =
+    sanitizeHeaderText(config.emailFrom || '', 160) ||
+    `GrowX by Wavorz Services <${smtpUser}>`;
+
+  const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
+
+  try {
+    const { subject, text, html } = buildProfileCompletionWelcomeEmailContent(
+      details,
+      config.appUrl,
+    );
+    await sendMailImpl({
+      host: smtpHost,
+      port,
+      secure,
+      user: smtpUser,
+      pass: smtpPass,
+      from: fromHeader,
+      to: recipientEmail,
+      subject,
+      text,
+      html,
+    });
+    return 'sent';
+  } catch (err) {
+    console.warn('[Profile Welcome Email] Failed to send profile completion welcome email', {
+      family_id: details.family_id || null,
+      reason: err instanceof Error ? err.message : 'unknown_error',
+    });
+    return 'failed';
+  }
 }
 
 export function getWelcomeNotificationConfigFromEnv(): WelcomeNotificationConfig {
