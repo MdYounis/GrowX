@@ -1,6 +1,9 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
 /**
- * Server-side Supabase PostgreSQL REST adapter (PostgREST) for GrowX.
- * Uses SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY strictly on the server (never exposed to browser).
+ * Server-side Supabase PostgreSQL client & REST adapter for GrowX.
+ * Uses `@supabase/supabase-js` (`createClient`) + `SUPABASE_URL` & `SUPABASE_SERVICE_ROLE_KEY`
+ * strictly on the server (never exposed to browser).
  * Gracefully reports `not_configured` when Supabase credentials are not yet added to the environment.
  */
 
@@ -22,6 +25,38 @@ export function getSupabaseConfigFromEnv(): SupabaseConfig {
     url: process.env.SUPABASE_URL?.trim(),
     serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
   };
+}
+
+let cachedAdminClient: SupabaseClient | null = null;
+let cachedAdminKeySignature = '';
+
+/**
+ * Returns an initialized `@supabase/supabase-js` server-side admin client (`createClient`),
+ * or `null` when Supabase env vars are not configured.
+ */
+export function createSupabaseAdminClient(
+  config: SupabaseConfig = getSupabaseConfigFromEnv(),
+  fetchFn?: typeof fetch,
+): SupabaseClient | null {
+  if (!isSupabaseConfigured(config)) return null;
+  const url = config.url!.trim().replace(/\/+$/, '');
+  const key = config.serviceRoleKey!.trim();
+
+  if (fetchFn) {
+    return createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: fetchFn },
+    });
+  }
+
+  const sig = `${url}|${key}`;
+  if (!cachedAdminClient || cachedAdminKeySignature !== sig) {
+    cachedAdminClient = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    cachedAdminKeySignature = sig;
+  }
+  return cachedAdminClient;
 }
 
 export function isValidSupabaseProjectUrl(rawUrl: string | undefined): boolean {
