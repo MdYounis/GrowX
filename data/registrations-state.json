@@ -1,0 +1,55 @@
+{
+  "memberSeq": 1,
+  "subSeq": 1,
+  "paySeq": 1,
+  "records": [
+    {
+      "registration_id": "GX-0B614402",
+      "lead_code": "GX-0B614402",
+      "member_id": "GRX-MEM-00001",
+      "subscription_code": "GRX-SUB-00001",
+      "payment_code": "GRX-PAY-00001",
+      "payment_status": "active",
+      "membership_active": true,
+      "created_at": "2026-12-12T11:26:16.794Z",
+      "updated_at": "2026-12-12T11:26:17.675Z",
+      "last_event_timestamp_ms": 1797074777675,
+      "data": {
+        "full_name": "Mohd Younis",
+        "email": "younismd93@gmail.com",
+        "country_code": "+91",
+        "whatsapp_number": "9858960633",
+        "whatsapp_e164": "+919858960633",
+        "students_in_family": "4",
+        "user_type": "student",
+        "marketing_consent": true,
+        "marketing_consent_timestamp": "2026-12-12T11:26:16.794Z",
+        "submission_timestamp": "2026-12-12T11:26:16.794Z",
+        "landing_page_source": "/",
+        "utm_params": {
+          "utm_source": "",
+          "utm_medium": "",
+          "utm_campaign": "",
+          "utm_term": "",
+          "utm_content": ""
+        }
+      },
+      "supabase_status": "not_configured",
+      "make_webhook_status": "not_configured",
+      "popup_sheet_status": "not_configured",
+      "razorpay_key_id": null,
+      "razorpay_customer_id": "cust_U9cV8mL4MwrFHB",
+      "razorpay_subscription_id": "sub_UB6gGgjTEvxVux",
+      "razorpay_order_id": null,
+      "razorpay_payment_id": "pay_UB6gQxHVQqWYiP",
+      "checkout_url": null,
+      "thank_you_token": "eyJyZWciOiJHWC0wQjYxNDQwMiIsImV4cCI6MTc5NzE2MTE3Njc5NSwiYWN0IjoxLCJtZW0iOiJHUlgtTUVNLTAwMDAxIiwibm0iOiJNb2hkIFlvdW5pcyIsImVtIjoieW91bmlzbWQ5M0BnbWFpbC5jb20iLCJ3YSI6Ijk4NTg5NjA2MzMiLCJwYXkiOiJHWC0wQjYxNDQwMiIsInB0IjoiZXlKelkyOXdaU0k2SW5CeWIyWnBiR1ZmWTI5dGNHeGxkR2x2YmlJc0lteGxZV1FpT2lKSFdDMHdRall4TkRRd01pSXNJbTFsYlNJNklrZFNXQzFOUlUwdE1EQXdNREVpTENKbGVIQWlPakUzT1RjeE5qRXhOelkzT1RWOS55cmVNZ3JnRkNIOFNoeW1IX0R1Y2hZZmROeFllTkV6bnR1Tl9Kdi1yR0djIn0.mIMD1nT-dxLDVt4Cyt6uuQ57zw-iEBVjV3guKUksvUM",
+      "profile_token": "eyJzY29wZSI6InByb2ZpbGVfY29tcGxldGlvbiIsImxlYWQiOiJHWC0wQjYxNDQwMiIsIm1lbSI6IkdSWC1NRU0tMDAwMDEiLCJleHAiOjE3OTcxNjExNzY3OTV9.yreMgrgFCH8ShymH_DuchYfdNxYeNEzntuN_Jv-rGGc",
+      "welcome_notification_sent": true
+    }
+  ],
+  "welcomeDispatchedKeys": [
+    "GX-0B614402"
+  ],
+  "processedWebhookEventIds": []
+}

@@ -1,7 +1,25 @@
-import 'dotenv/config';
+import fs from 'node:fs';
+import dotenv from 'dotenv';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import express, { type Request } from 'express';
+
+// Load local .env (gitignored in production). Non-empty values in a local .env
+// take precedence over stale shell/container vars; in cloud deployments (e.g. Hostinger)
+// where no .env file is committed, host Environment Variables are used directly.
+try {
+  const envFilePath = path.join(process.cwd(), '.env');
+  if (fs.existsSync(envFilePath)) {
+    const parsedEnv = dotenv.parse(fs.readFileSync(envFilePath, 'utf8'));
+    for (const [k, v] of Object.entries(parsedEnv)) {
+      if (v && v.trim()) {
+        process.env[k] = v.trim();
+      }
+    }
+  }
+} catch {
+  // Ignore missing/unreadable local .env in cloud deployments
+}
 import {
   RegistrationService,
   verifyRazorpayWebhookSignature,
@@ -35,7 +53,42 @@ interface RawBodyRequest extends Request {
   rawBody?: Buffer;
 }
 
-const registrationService = new RegistrationService();
+const registrationService = new RegistrationService({
+  stateFilePath: path.join(ROOT_DIR, 'data', 'registrations-state.json'),
+});
+
+function triggerVerifiedWelcomeNotifications(
+  welcomeMember: NonNullable<
+    ReturnType<RegistrationService['handleVerifiedRazorpayEvent']>['welcome_member']
+  >,
+  eventType = 'payment.verified',
+): void {
+  if (!registrationService.claimWelcomeDispatch(welcomeMember)) return;
+  const emailEnabled = process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true';
+  const smsEnabled = process.env.ENABLE_SMS_NOTIFICATIONS === 'true';
+  void dispatchMakeScenarioEvent({
+    scenario: 'scenario_2_payment_confirmation',
+    eventType,
+    idempotencyKey: `payment-confirmed:${welcomeMember.payment_id || welcomeMember.registration_id}`,
+    payload: {
+      lead_code: welcomeMember.registration_id,
+      member_code: welcomeMember.member_id || '',
+      full_name: welcomeMember.full_name,
+      email: welcomeMember.email,
+      whatsapp_number: welcomeMember.whatsapp_number,
+      whatsapp_e164: welcomeMember.whatsapp_e164 || '',
+      razorpay_payment_id: welcomeMember.payment_id || '',
+      membership_status: 'active',
+      whatsapp_welcome_allowed: true,
+      email_enabled: emailEnabled,
+      sms_enabled: smsEnabled,
+    },
+  });
+  void sendWelcomeNotifications(
+    welcomeMember,
+    getWelcomeNotificationConfigFromEnv(),
+  );
+}
 
 // Simple sliding-window IP rate limiter for registration and profile submissions
 const rateBucket = new Map<string, { count: number; windowStart: number }>();
@@ -99,6 +152,7 @@ async function startServer() {
       },
     }),
   );
+  app.use(express.urlencoded({ extended: false, limit: '32kb' }));
 
   app.get('/robots.txt', (req, res) => {
     const origin = resolveSiteOrigin(req);
@@ -143,10 +197,17 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const hasRzKey = Boolean(process.env.RAZORPAY_KEY_ID?.trim());
+    const hasRzSecret = Boolean(process.env.RAZORPAY_KEY_SECRET?.trim());
+    const hasRzPlan = Boolean(process.env.RAZORPAY_PLAN_ID?.trim());
+    const hasRzWebhook = Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim());
     res.json({
       status: 'ok',
       service: 'growx-landing',
       supabase_configured: isSupabaseConfigured(getSupabaseConfigFromEnv()),
+      razorpay_configured: hasRzKey && hasRzSecret,
+      razorpay_plan_configured: hasRzPlan,
+      razorpay_webhook_configured: hasRzWebhook,
       email_enabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
       sms_enabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
     });
@@ -285,34 +346,15 @@ async function startServer() {
       eventId,
     );
 
-    // Trigger Make.com Scenario 2 (Payment Confirmation + WhatsApp Welcome) on verified activation
+    // Trigger Make.com Scenario 2 (Payment Confirmation + WhatsApp/Email Welcome) on verified activation
     if (
       outcome.handled &&
       outcome.payment_status === 'active' &&
-      outcome.welcome_member &&
-      registrationService.claimWelcomeDispatch(outcome.welcome_member)
+      outcome.welcome_member
     ) {
-      void dispatchMakeScenarioEvent({
-        scenario: 'scenario_2_payment_confirmation',
-        eventType: outcome.event_type || 'payment.verified',
-        idempotencyKey: `payment-confirmed:${outcome.welcome_member.payment_id || outcome.registration_id}`,
-        payload: {
-          lead_code: outcome.registration_id,
-          member_code: outcome.member_id || outcome.welcome_member.member_id || '',
-          full_name: outcome.welcome_member.full_name,
-          email: outcome.welcome_member.email,
-          whatsapp_number: outcome.welcome_member.whatsapp_number,
-          whatsapp_e164: outcome.welcome_member.whatsapp_e164 || '',
-          razorpay_payment_id: outcome.welcome_member.payment_id || '',
-          membership_status: 'active',
-          whatsapp_welcome_allowed: true,
-          email_enabled: false,
-          sms_enabled: false,
-        },
-      });
-      void sendWelcomeNotifications(
+      triggerVerifiedWelcomeNotifications(
         outcome.welcome_member,
-        getWelcomeNotificationConfigFromEnv(),
+        outcome.event_type || 'payment.verified',
       );
     } else if (outcome.handled && outcome.payment_status && outcome.payment_status !== 'active') {
       // Trigger Make.com Scenario 4 (Subscription Status Sync: paused, halted, cancelled, failed, authenticated)
@@ -341,7 +383,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/payments/verify-razorpay', (req, res) => {
+  app.post('/api/payments/verify-razorpay', async (req, res) => {
     const clientIp = req.ip || 'unknown';
     if (isRateLimited(clientIp)) {
       res.status(429).json({
@@ -359,39 +401,18 @@ async function startServer() {
       return;
     }
 
-    const result = registrationService.verifyRazorpayPaymentCallback(req.body, {
-      razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
-      thankYouTokenSecret:
-        process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
-    });
+    const result = await registrationService.verifyRazorpayPaymentCallbackAsync(
+      req.body,
+      {
+        razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+        razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
+        thankYouTokenSecret:
+          process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+      },
+    );
 
-    if (
-      result.ok &&
-      result.welcome_member &&
-      registrationService.claimWelcomeDispatch(result.welcome_member)
-    ) {
-      void dispatchMakeScenarioEvent({
-        scenario: 'scenario_2_payment_confirmation',
-        eventType: 'payment.verified',
-        idempotencyKey: `payment-confirmed:${result.welcome_member.payment_id || result.welcome_member.registration_id}`,
-        payload: {
-          lead_code: result.welcome_member.registration_id,
-          member_code: result.welcome_member.member_id || '',
-          full_name: result.welcome_member.full_name,
-          email: result.welcome_member.email,
-          whatsapp_number: result.welcome_member.whatsapp_number,
-          whatsapp_e164: result.welcome_member.whatsapp_e164 || '',
-          razorpay_payment_id: result.welcome_member.payment_id || '',
-          membership_status: 'active',
-          whatsapp_welcome_allowed: true,
-          email_enabled: false,
-          sms_enabled: false,
-        },
-      });
-      void sendWelcomeNotifications(
-        result.welcome_member,
-        getWelcomeNotificationConfigFromEnv(),
-      );
+    if (result.ok && result.welcome_member) {
+      triggerVerifiedWelcomeNotifications(result.welcome_member, 'payment.verified');
     }
 
     res.setHeader('Cache-Control', 'no-store');
@@ -401,6 +422,120 @@ async function startServer() {
       member_id: result.welcome_member?.member_id,
       thank_you_token: result.thank_you_token,
       redirect_url: result.redirect_url,
+    });
+  });
+
+  // Handles Razorpay full-page POST redirect callback (mobile UPI / bank 3DS redirects)
+  app.post('/api/payments/razorpay-callback', async (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const regFromQuery =
+      typeof req.query.registration_id === 'string'
+        ? req.query.registration_id.trim()
+        : undefined;
+    const subFromQuery =
+      typeof req.query.subscription_id === 'string'
+        ? req.query.subscription_id.trim()
+        : undefined;
+
+    const result = await registrationService.verifyRazorpayPaymentCallbackAsync(
+      {
+        registration_id:
+          (typeof body.registration_id === 'string' ? body.registration_id : '') ||
+          regFromQuery,
+        razorpay_payment_id:
+          typeof body.razorpay_payment_id === 'string'
+            ? body.razorpay_payment_id
+            : undefined,
+        razorpay_subscription_id:
+          (typeof body.razorpay_subscription_id === 'string'
+            ? body.razorpay_subscription_id
+            : '') || subFromQuery,
+        razorpay_order_id:
+          typeof body.razorpay_order_id === 'string'
+            ? body.razorpay_order_id
+            : undefined,
+        razorpay_signature:
+          typeof body.razorpay_signature === 'string'
+            ? body.razorpay_signature
+            : undefined,
+      },
+      {
+        razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+        razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
+        thankYouTokenSecret:
+          process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+      },
+    );
+
+    if (result.ok && result.welcome_member) {
+      triggerVerifiedWelcomeNotifications(result.welcome_member, 'payment.verified');
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    if (result.ok && result.redirect_url) {
+      res.redirect(303, result.redirect_url);
+      return;
+    }
+
+    const fallbackParams = new URLSearchParams();
+    if (regFromQuery) fallbackParams.set('registration_id', regFromQuery);
+    if (subFromQuery) fallbackParams.set('subscription_id', subFromQuery);
+    res.redirect(
+      303,
+      fallbackParams.toString()
+        ? `/thank-you?${fallbackParams.toString()}`
+        : '/thank-you',
+    );
+  });
+
+  // Live payment confirmation polling & Razorpay API reconciliation endpoint
+  app.get('/api/registrations/:id/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const registrationId = String(req.params.id || '').trim();
+    const subscriptionId =
+      typeof req.query.subscription_id === 'string'
+        ? req.query.subscription_id.trim()
+        : undefined;
+    const syncWithRazorpay = req.query.sync === '1' || req.query.sync === 'true';
+
+    if (!registrationId && !subscriptionId) {
+      res.status(400).json({ ok: false, message: 'Missing registration reference.' });
+      return;
+    }
+
+    const statusResult = await registrationService.checkAndSyncRegistrationStatus(
+      {
+        registrationId,
+        subscriptionId,
+        syncWithRazorpay,
+      },
+      {
+        razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+        razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
+        thankYouTokenSecret:
+          process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+      },
+    );
+
+    if (statusResult.membership_active && statusResult.welcome_member) {
+      triggerVerifiedWelcomeNotifications(
+        statusResult.welcome_member,
+        'payment.reconciled',
+      );
+    }
+
+    res.status(200).json({
+      ok: true,
+      found: statusResult.found,
+      registration_id: statusResult.registration_id,
+      payment_status: statusResult.payment_status,
+      membership_active: statusResult.membership_active,
+      member_id: statusResult.member_id,
+      thank_you_token: statusResult.thank_you_token,
+      redirect_url: statusResult.redirect_url,
     });
   });
 

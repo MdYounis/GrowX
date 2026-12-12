@@ -134,10 +134,89 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
   const [submitError, setSubmitError] = useState<string>('');
   const [paymentMessage, setPaymentMessage] = useState<string>('');
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedRecord, setSubmittedRecord] =
     useState<SubmittedRegistrationSummary | null>(null);
   const [studentImgFailed, setStudentImgFailed] = useState(false);
+  const redirectedRef = useRef(false);
+
+  const checkRegistrationPaymentStatus = async (
+    summary: SubmittedRegistrationSummary,
+    syncWithRazorpay: boolean,
+  ): Promise<boolean> => {
+    if (redirectedRef.current) return true;
+    try {
+      const qs = new URLSearchParams();
+      if (summary.razorpay_checkout?.subscription_id) {
+        qs.set('subscription_id', summary.razorpay_checkout.subscription_id);
+      }
+      if (syncWithRazorpay) {
+        qs.set('sync', '1');
+      }
+      const res = await fetch(
+        `/api/registrations/${encodeURIComponent(summary.registration_id)}/status?${qs.toString()}`,
+        {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        },
+      );
+      if (!res.ok) return false;
+      const body = (await res.json()) as {
+        ok?: boolean;
+        membership_active?: boolean;
+        redirect_url?: string | null;
+      };
+      if (
+        body.ok &&
+        body.membership_active &&
+        typeof body.redirect_url === 'string' &&
+        body.redirect_url.startsWith('/thank-you?token=')
+      ) {
+        redirectedRef.current = true;
+        window.location.assign(body.redirect_url);
+        return true;
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+    return false;
+  };
+
+  // Automatically poll backend & Razorpay status while user completes UPI / Checkout payment
+  useEffect(() => {
+    if (!open || !submittedRecord || !submittedRecord.razorpay_configured) return;
+    redirectedRef.current = false;
+
+    let cancelled = false;
+    let pollCount = 0;
+    const MAX_POLLS = 25;
+
+    const timer = window.setInterval(async () => {
+      if (cancelled || redirectedRef.current) {
+        window.clearInterval(timer);
+        return;
+      }
+      pollCount += 1;
+      if (pollCount > MAX_POLLS) {
+        window.clearInterval(timer);
+        return;
+      }
+      // Every 2nd poll also reconciles directly with Razorpay API in case webhook is delayed
+      const synced = await checkRegistrationPaymentStatus(
+        submittedRecord,
+        pollCount % 2 === 0,
+      );
+      if (synced) {
+        window.clearInterval(timer);
+      }
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, submittedRecord]);
 
   // Lock background scroll & restore exact scroll position on close
   useEffect(() => {
@@ -409,10 +488,16 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
         color: '#6D28D9',
       },
       modal: {
-        ondismiss: () => {
-          setPaymentMessage(
-            'Payment window closed before completion. Your membership is not active yet — click below to complete payment.',
-          );
+        ondismiss: async () => {
+          setIsVerifyingPayment(true);
+          setPaymentMessage('Checking payment status with Razorpay…');
+          const confirmed = await checkRegistrationPaymentStatus(summary, true);
+          setIsVerifyingPayment(false);
+          if (!confirmed) {
+            setPaymentMessage(
+              'Payment window closed before completion. If you already paid via UPI, click "Already Paid? Verify & Continue" below, or retry payment.',
+            );
+          }
         },
       },
       handler: async (rzResponse: RazorpayHandlerResponse) => {
@@ -425,9 +510,11 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
             cfg.subscription_id ||
             ''
           ).trim();
-          const orderId = subscriptionId
-            ? ''
-            : (rzResponse.razorpay_order_id || cfg.order_id || '').trim();
+          const orderId = (
+            rzResponse.razorpay_order_id ||
+            cfg.order_id ||
+            ''
+          ).trim();
           const signature = rzResponse.razorpay_signature?.trim() || '';
 
           const verifyRes = await fetch('/api/payments/verify-razorpay', {
@@ -439,6 +526,9 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
               razorpay_subscription_id: subscriptionId || undefined,
               razorpay_order_id: orderId || undefined,
               razorpay_signature: signature,
+              full_name: summary.full_name,
+              email: summary.email,
+              whatsapp_number: summary.contact,
             }),
           });
           const verifyBody = (await verifyRes.json()) as {
@@ -453,17 +543,24 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
             typeof verifyBody.redirect_url === 'string' &&
             verifyBody.redirect_url.startsWith('/thank-you?token=')
           ) {
+            redirectedRef.current = true;
             window.location.assign(verifyBody.redirect_url);
             return;
           }
 
+          // Fallback reconciliation against Razorpay API / webhook status before showing an error
+          const reconciled = await checkRegistrationPaymentStatus(summary, true);
+          if (reconciled) return;
+
           setPaymentMessage(
             verifyBody.message ||
-              'Payment could not be verified yet. Please contact GrowX support with your reference ID.',
+              'Payment confirmation is taking a few seconds. Click "Already Paid? Verify & Continue" below.',
           );
         } catch {
+          const reconciled = await checkRegistrationPaymentStatus(summary, true);
+          if (reconciled) return;
           setPaymentMessage(
-            'Network error while verifying payment. Please try again or contact GrowX support.',
+            'Network error while verifying payment. Please click "Already Paid? Verify & Continue" below.',
           );
         } finally {
           setIsVerifyingPayment(false);
@@ -636,30 +733,71 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                 )}
 
                 {submittedRecord.razorpay_checkout ? (
-                  <button
-                    type="button"
-                    disabled={isVerifyingPayment}
-                    onClick={() => launchRazorpayCheckout(submittedRecord)}
-                    className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
-                  >
-                    {isVerifyingPayment ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-                        <span>Verifying Payment…</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Pay ₹99 via Razorpay Checkout</span>
-                        <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      </>
-                    )}
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={isVerifyingPayment || isCheckingStatus}
+                      onClick={() => launchRazorpayCheckout(submittedRecord)}
+                      className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
+                    >
+                      {isVerifyingPayment ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                          <span>Verifying Payment…</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            Pay ₹
+                            {Math.max(
+                              1,
+                              Math.round((submittedRecord.razorpay_checkout.amount || 9900) / 100),
+                            )}{' '}
+                            via Razorpay Checkout
+                          </span>
+                          <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isVerifyingPayment || isCheckingStatus}
+                      onClick={async () => {
+                        setIsCheckingStatus(true);
+                        setPaymentMessage('');
+                        const confirmed = await checkRegistrationPaymentStatus(
+                          submittedRecord,
+                          true,
+                        );
+                        setIsCheckingStatus(false);
+                        if (!confirmed) {
+                          setPaymentMessage(
+                            'Payment abhi confirm nahi hui hai. Agar UPI/Bank se paise kat chuke hain toh 5–10 seconds baad dobara "Already Paid? Verify & Continue" click karein.',
+                          );
+                        }
+                      }}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full border border-[#C4B5FD] bg-[#F8F5FF] px-5 py-2.5 text-sm font-bold text-[#6D28D9] hover:bg-[#EFE6FF] hover:border-[#6D28D9] transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {isCheckingStatus ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                          <span>Checking Razorpay Confirmation…</span>
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Already Paid? Verify &amp; Continue</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 ) : submittedRecord.checkout_url ? (
                   <a
                     href={submittedRecord.checkout_url}
                     className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white"
                   >
-                    <span>Proceed to ₹99/month Razorpay Checkout</span>
+                    <span>Proceed to Razorpay Checkout</span>
                     <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
                   </a>
                 ) : (

@@ -138,19 +138,25 @@ export const ThankYouPage: React.FC = () => {
 
         // Support direct Razorpay checkout redirect callback verification when params are present
         const rzPaymentId = params.get('razorpay_payment_id')?.trim();
-        const rzSubId = params.get('razorpay_subscription_id')?.trim();
+        const rzSubId = (
+          params.get('razorpay_subscription_id') ||
+          params.get('subscription_id') ||
+          ''
+        ).trim();
+        const rzOrderId = params.get('razorpay_order_id')?.trim();
         const rzSig = params.get('razorpay_signature')?.trim();
         const regId = params.get('registration_id')?.trim();
 
-        if (!token && rzPaymentId && rzSubId && rzSig) {
+        if (!token && rzPaymentId && (rzSubId || rzOrderId)) {
           const callbackRes = await fetch('/api/payments/verify-razorpay', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               registration_id: regId || undefined,
               razorpay_payment_id: rzPaymentId,
-              razorpay_subscription_id: rzSubId,
-              razorpay_signature: rzSig,
+              razorpay_subscription_id: rzSubId || undefined,
+              razorpay_order_id: rzOrderId || undefined,
+              razorpay_signature: rzSig || undefined,
             }),
           });
 
@@ -161,6 +167,35 @@ export const ThankYouPage: React.FC = () => {
             };
             if (cbJson.ok && cbJson.thank_you_token) {
               token = cbJson.thank_you_token;
+              window.history.replaceState(
+                {},
+                '',
+                `/thank-you?token=${encodeURIComponent(token)}`,
+              );
+            }
+          }
+        }
+
+        // Reconcile via live Razorpay status check if redirected with registration_id / subscription_id
+        if (!token && (regId || rzSubId)) {
+          const statusQuery = new URLSearchParams({ sync: '1' });
+          if (rzSubId) statusQuery.set('subscription_id', rzSubId);
+          const lookupId = regId || rzSubId;
+          const statusRes = await fetch(
+            `/api/registrations/${encodeURIComponent(lookupId)}/status?${statusQuery.toString()}`,
+            {
+              method: 'GET',
+              headers: { Accept: 'application/json' },
+            },
+          );
+          if (statusRes.ok) {
+            const stJson = (await statusRes.json()) as {
+              ok?: boolean;
+              membership_active?: boolean;
+              thank_you_token?: string | null;
+            };
+            if (stJson.ok && stJson.membership_active && stJson.thank_you_token) {
+              token = stJson.thank_you_token;
               window.history.replaceState(
                 {},
                 '',

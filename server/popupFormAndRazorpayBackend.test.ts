@@ -547,3 +547,141 @@ test('Razorpay Subscription signature verifies payment_id|subscription_id with t
   assert.equal(service.getRecord(secondRegId)?.payment_status, 'cancelled');
   assert.equal(service.getRecord(secondRegId)?.membership_active, false);
 });
+
+test('RegistrationService persists verified payments across server restarts and supports stateless HMAC Thank You token verification', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmpFile = path.join(os.tmpdir(), `growx-state-test-${Date.now()}.json`);
+  const tokenSecret = 'test_thankyou_secret_xyz';
+  const keySecret = 'rzp_live_secret_xyz';
+
+  try {
+    const svc1 = new RegistrationService({ stateFilePath: tmpFile });
+    const reg = await svc1.processRegistration(
+      {
+        full_name: 'Mohd Younis',
+        email: 'younis.test@example.com',
+        country_code: '+91',
+        whatsapp_number: '9858960633',
+        students_in_family: '2',
+        user_type: 'student',
+      },
+      {
+        razorpayKeyId: 'rzp_live_key',
+        razorpayKeySecret: keySecret,
+        razorpayPlanId: 'plan_test_1',
+        fetchFn: (async () =>
+          new Response(
+            JSON.stringify({
+              id: 'sub_PersistTest1',
+              short_url: 'https://rzp.io/rzp/persist1',
+              plan: { item: { amount: 100 } },
+            }),
+            { status: 200 },
+          )) as typeof fetch,
+      },
+    );
+    assert.equal(reg.ok, true);
+    const regId = reg.record!.registration_id;
+
+    // Simulate server restart BEFORE payment callback arrives!
+    const svcAfterRestart = new RegistrationService({ stateFilePath: tmpFile });
+    assert.ok(svcAfterRestart.getRecord(regId), 'Record should be hydrated from disk');
+
+    const sig = crypto
+      .createHmac('sha256', keySecret)
+      .update(`pay_Persist001|sub_PersistTest1`)
+      .digest('hex');
+    const verified = svcAfterRestart.verifyRazorpayPaymentCallback(
+      {
+        registration_id: regId,
+        razorpay_payment_id: 'pay_Persist001',
+        razorpay_subscription_id: 'sub_PersistTest1',
+        razorpay_signature: sig,
+      },
+      { razorpayKeySecret: keySecret, thankYouTokenSecret: tokenSecret },
+    );
+    assert.equal(verified.ok, true);
+    assert.ok(verified.thank_you_token);
+
+    // Simulate /thank-you hitting a completely separate stateless worker with empty RAM
+    const statelessWorker = new RegistrationService();
+    const tyCheck = statelessWorker.verifyThankYouAccess(verified.thank_you_token, {
+      thankYouTokenSecret: tokenSecret,
+    });
+    assert.equal(tyCheck.verified, true);
+    assert.equal(tyCheck.registration_id, regId);
+    assert.ok(tyCheck.profile_form_url?.includes('name=Mohd+Younis'));
+    assert.ok(tyCheck.profile_form_url?.includes('payment_id=pay_Persist001'));
+  } finally {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
+});
+
+test('verifyRazorpayPaymentCallbackAsync and checkAndSyncRegistrationStatus reconcile active Razorpay subscriptions even after server memory loss and reject unpaid ones', async () => {
+  const tokenSecret = 'test_reconcile_secret';
+  const freshService = new RegistrationService();
+
+  // Case 1: Unpaid subscription ("created", paid_count: 0) MUST be rejected
+  const unpaidRes = await freshService.checkAndSyncRegistrationStatus(
+    {
+      registrationId: 'GX-UNPAID01',
+      subscriptionId: 'sub_UnpaidTest1',
+      syncWithRazorpay: true,
+    },
+    {
+      razorpayKeyId: 'rzp_live_key',
+      razorpayKeySecret: 'rzp_live_secret',
+      thankYouTokenSecret: tokenSecret,
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            id: 'sub_UnpaidTest1',
+            status: 'created',
+            paid_count: 0,
+            notes: { registration_id: 'GX-UNPAID01', full_name: 'Unpaid User' },
+          }),
+          { status: 200 },
+        )) as typeof fetch,
+    },
+  );
+  assert.equal(unpaidRes.membership_active, false);
+  assert.equal(unpaidRes.redirect_url, null);
+
+  // Case 2: Paid active subscription ("active", paid_count: 1) reconciles even when RAM was wiped
+  const paidRes = await freshService.checkAndSyncRegistrationStatus(
+    {
+      registrationId: 'GX-PAID0001',
+      subscriptionId: 'sub_PaidActive1',
+      syncWithRazorpay: true,
+    },
+    {
+      razorpayKeyId: 'rzp_live_key',
+      razorpayKeySecret: 'rzp_live_secret',
+      thankYouTokenSecret: tokenSecret,
+      fetchFn: (async () =>
+        new Response(
+          JSON.stringify({
+            id: 'sub_PaidActive1',
+            status: 'active',
+            paid_count: 1,
+            notes: {
+              registration_id: 'GX-PAID0001',
+              full_name: 'Verified Member',
+              email: 'verified@example.com',
+              whatsapp_e164: '+919858960633',
+              students_in_family: '2',
+              user_type: 'student',
+            },
+          }),
+          { status: 200 },
+        )) as typeof fetch,
+    },
+  );
+  assert.equal(paidRes.membership_active, true);
+  assert.equal(paidRes.payment_status, 'active');
+  assert.ok(paidRes.thank_you_token);
+  assert.ok(paidRes.redirect_url?.startsWith('/thank-you?token='));
+});
+

@@ -54,6 +54,7 @@ export interface RegistrationRecord {
   razorpay_subscription_id: string | null;
   razorpay_order_id: string | null;
   razorpay_payment_id: string | null;
+  razorpay_plan_amount_paise?: number | null;
   checkout_url: string | null;
   thank_you_token: string | null;
   profile_token: string | null;
@@ -240,17 +241,38 @@ export function verifyRazorpayOrderCallbackSignature(
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+export interface SignedThankYouClaims {
+  active?: boolean;
+  member_id?: string | null;
+  full_name?: string;
+  email?: string;
+  whatsapp_number?: string;
+  payment_id?: string | null;
+  profile_token?: string | null;
+}
+
 export function createSignedThankYouToken(
   registrationId: string,
   signingSecret?: string,
   nowMs = Date.now(),
+  claims?: SignedThankYouClaims,
 ): string {
   const secret = signingSecret?.trim() || EPHEMERAL_FALLBACK_SIGNING_KEY;
   const expiresAt = nowMs + THANK_YOU_TOKEN_TTL_MS;
-  const payload = Buffer.from(
-    JSON.stringify({ reg: registrationId, exp: expiresAt }),
-    'utf8',
-  ).toString('base64url');
+  const payloadObj: Record<string, unknown> = {
+    reg: registrationId,
+    exp: expiresAt,
+  };
+  if (claims) {
+    if (claims.active) payloadObj.act = 1;
+    if (claims.member_id) payloadObj.mem = claims.member_id;
+    if (claims.full_name) payloadObj.nm = claims.full_name.slice(0, 100);
+    if (claims.email) payloadObj.em = claims.email.slice(0, 160);
+    if (claims.whatsapp_number) payloadObj.wa = claims.whatsapp_number.slice(0, 20);
+    if (claims.payment_id) payloadObj.pay = claims.payment_id.slice(0, 80);
+    if (claims.profile_token) payloadObj.pt = claims.profile_token;
+  }
+  const payload = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto
     .createHmac('sha256', secret)
     .update(payload)
@@ -262,7 +284,12 @@ export function verifySignedThankYouToken(
   token: string | undefined,
   signingSecret?: string,
   nowMs = Date.now(),
-): { valid: boolean; registrationId?: string; reason?: 'missing_token' | 'invalid_token' | 'expired_token' } {
+): {
+  valid: boolean;
+  registrationId?: string;
+  claims?: SignedThankYouClaims;
+  reason?: 'missing_token' | 'invalid_token' | 'expired_token';
+} {
   if (!token || typeof token !== 'string' || !token.trim()) {
     return { valid: false, reason: 'missing_token' };
   }
@@ -290,7 +317,17 @@ export function verifySignedThankYouToken(
   try {
     const parsed = JSON.parse(
       Buffer.from(payloadB64, 'base64url').toString('utf8'),
-    ) as { reg?: unknown; exp?: unknown };
+    ) as {
+      reg?: unknown;
+      exp?: unknown;
+      act?: unknown;
+      mem?: unknown;
+      nm?: unknown;
+      em?: unknown;
+      wa?: unknown;
+      pay?: unknown;
+      pt?: unknown;
+    };
 
     if (typeof parsed.reg !== 'string' || typeof parsed.exp !== 'number') {
       return { valid: false, reason: 'invalid_token' };
@@ -298,7 +335,19 @@ export function verifySignedThankYouToken(
     if (nowMs > parsed.exp) {
       return { valid: false, reason: 'expired_token' };
     }
-    return { valid: true, registrationId: parsed.reg };
+    const claims: SignedThankYouClaims | undefined =
+      parsed.act === 1
+        ? {
+            active: true,
+            member_id: typeof parsed.mem === 'string' ? parsed.mem : null,
+            full_name: typeof parsed.nm === 'string' ? parsed.nm : undefined,
+            email: typeof parsed.em === 'string' ? parsed.em : undefined,
+            whatsapp_number: typeof parsed.wa === 'string' ? parsed.wa : undefined,
+            payment_id: typeof parsed.pay === 'string' ? parsed.pay : null,
+            profile_token: typeof parsed.pt === 'string' ? parsed.pt : null,
+          }
+        : undefined;
+    return { valid: true, registrationId: parsed.reg, claims };
   } catch {
     return { valid: false, reason: 'invalid_token' };
   }
@@ -397,6 +446,19 @@ export interface RegistrationStoreDeps {
   fetchFn?: typeof fetch;
 }
 
+export interface RegistrationServiceOptions {
+  stateFilePath?: string;
+}
+
+interface PersistedRegistrationState {
+  memberSeq: number;
+  subSeq: number;
+  paySeq: number;
+  records: RegistrationRecord[];
+  welcomeDispatchedKeys: string[];
+  processedWebhookEventIds: string[];
+}
+
 export class RegistrationService {
   private readonly recordsById = new Map<string, RegistrationRecord>();
   private readonly idempotencyMap = new Map<string, string>();
@@ -408,9 +470,233 @@ export class RegistrationService {
   private readonly orderToRegId = new Map<string, string>();
   private readonly welcomeDispatchedKeys = new Set<string>();
   private readonly processedWebhookEventIds = new Set<string>();
+  private readonly stateFilePath?: string;
   private memberSeq = 0;
   private subSeq = 0;
   private paySeq = 0;
+
+  constructor(options: RegistrationServiceOptions = {}) {
+    this.stateFilePath = options.stateFilePath;
+    if (this.stateFilePath) {
+      this.hydrateFromDisk();
+    }
+  }
+
+  private hydrateFromDisk(): void {
+    if (!this.stateFilePath || !fs.existsSync(this.stateFilePath)) return;
+    try {
+      const raw = fs.readFileSync(this.stateFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedRegistrationState>;
+      if (typeof parsed.memberSeq === 'number') this.memberSeq = parsed.memberSeq;
+      if (typeof parsed.subSeq === 'number') this.subSeq = parsed.subSeq;
+      if (typeof parsed.paySeq === 'number') this.paySeq = parsed.paySeq;
+      if (Array.isArray(parsed.records)) {
+        for (const rec of parsed.records) {
+          if (!rec?.registration_id) continue;
+          this.recordsById.set(rec.registration_id, rec);
+          if (rec.razorpay_subscription_id) {
+            this.subscriptionToRegId.set(rec.razorpay_subscription_id, rec.registration_id);
+          }
+          if (rec.razorpay_order_id) {
+            this.orderToRegId.set(rec.razorpay_order_id, rec.registration_id);
+          }
+        }
+      }
+      if (Array.isArray(parsed.welcomeDispatchedKeys)) {
+        for (const k of parsed.welcomeDispatchedKeys) {
+          if (typeof k === 'string' && k) this.welcomeDispatchedKeys.add(k);
+        }
+      }
+      if (Array.isArray(parsed.processedWebhookEventIds)) {
+        for (const id of parsed.processedWebhookEventIds) {
+          if (typeof id === 'string' && id) this.processedWebhookEventIds.add(id);
+        }
+      }
+    } catch {
+      // Ignore corrupt/unreadable state file on startup and start fresh
+    }
+  }
+
+  private persistToDisk(): void {
+    if (!this.stateFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.stateFilePath), { recursive: true });
+      const snapshot: PersistedRegistrationState = {
+        memberSeq: this.memberSeq,
+        subSeq: this.subSeq,
+        paySeq: this.paySeq,
+        records: Array.from(this.recordsById.values()).slice(-2000),
+        welcomeDispatchedKeys: Array.from(this.welcomeDispatchedKeys).slice(-2000),
+        processedWebhookEventIds: Array.from(this.processedWebhookEventIds).slice(-5000),
+      };
+      const tmpPath = `${this.stateFilePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf8');
+      fs.renameSync(tmpPath, this.stateFilePath);
+    } catch {
+      // Never crash a live request due to local disk write issues
+    }
+  }
+
+  private buildThankYouClaims(record: RegistrationRecord): SignedThankYouClaims {
+    return {
+      active: record.membership_active && record.payment_status === 'active',
+      member_id: record.member_id,
+      full_name: record.data.full_name,
+      email: record.data.email,
+      whatsapp_number: record.data.whatsapp_number,
+      payment_id: record.razorpay_payment_id || record.registration_id,
+      profile_token: record.profile_token,
+    };
+  }
+
+  private createFallbackRecordFromExternal(params: {
+    registrationId: string;
+    fullName?: string;
+    email?: string;
+    whatsappRaw?: string;
+    studentsInFamily?: string;
+    userType?: string;
+    subscriptionId?: string | null;
+    orderId?: string | null;
+    paymentId?: string | null;
+    customerId?: string | null;
+  }): RegistrationRecord {
+    const nowIso = new Date().toISOString();
+    const rawWa = (params.whatsappRaw || '').trim();
+    const digitsOnly = rawWa.replace(/\D/g, '');
+    const wa10 =
+      digitsOnly.length === 12 && digitsOnly.startsWith('91')
+        ? digitsOnly.slice(2)
+        : digitsOnly.slice(-10);
+    const waE164 = rawWa.startsWith('+')
+      ? rawWa
+      : wa10.length === 10
+        ? `+91${wa10}`
+        : rawWa;
+    const normalizedUserType =
+      params.userType?.toLowerCase() === 'parent' ? 'parent' : 'student';
+
+    const record: RegistrationRecord = {
+      registration_id: params.registrationId,
+      lead_code: params.registrationId,
+      member_id: null,
+      subscription_code: params.subscriptionId ? this.nextSubscriptionCode() : null,
+      payment_code: null,
+      payment_status: 'pending_payment',
+      membership_active: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      last_event_timestamp_ms: 0,
+      data: {
+        full_name: (params.fullName || 'GrowX Member').trim(),
+        email: (params.email || '').trim().toLowerCase(),
+        country_code: '+91',
+        whatsapp_number: wa10,
+        whatsapp_e164: waE164,
+        students_in_family: (params.studentsInFamily || '1').trim() as ValidatedRegistrationData['students_in_family'],
+        user_type: normalizedUserType,
+        marketing_consent: true,
+        marketing_consent_timestamp: nowIso,
+        submission_timestamp: nowIso,
+        landing_page_source: '/',
+        utm_params: {
+          utm_source: '',
+          utm_medium: '',
+          utm_campaign: '',
+          utm_term: '',
+          utm_content: '',
+        },
+      },
+      supabase_status: 'not_configured',
+      make_webhook_status: 'not_configured',
+      popup_sheet_status: 'not_configured',
+      razorpay_key_id: null,
+      razorpay_customer_id: params.customerId || null,
+      razorpay_subscription_id: params.subscriptionId || null,
+      razorpay_order_id: params.orderId || null,
+      razorpay_payment_id: params.paymentId || null,
+      checkout_url: null,
+      thank_you_token: null,
+      profile_token: null,
+      welcome_notification_sent: false,
+    };
+
+    this.recordsById.set(record.registration_id, record);
+    if (record.razorpay_subscription_id) {
+      this.subscriptionToRegId.set(record.razorpay_subscription_id, record.registration_id);
+    }
+    if (record.razorpay_order_id) {
+      this.orderToRegId.set(record.razorpay_order_id, record.registration_id);
+    }
+    return record;
+  }
+
+  private activateRecord(
+    record: RegistrationRecord,
+    params: {
+      paymentId?: string | null;
+      subscriptionId?: string | null;
+      orderId?: string | null;
+      customerId?: string | null;
+      thankYouTokenSecret?: string;
+      eventTimestampMs?: number;
+    },
+  ): WelcomeMemberDetails {
+    record.payment_status = 'active';
+    record.membership_active = true;
+    if (params.paymentId) {
+      record.razorpay_payment_id = params.paymentId;
+    }
+    if (params.subscriptionId) {
+      record.razorpay_subscription_id = params.subscriptionId;
+      this.subscriptionToRegId.set(params.subscriptionId, record.registration_id);
+    }
+    if (params.orderId) {
+      record.razorpay_order_id = params.orderId;
+      this.orderToRegId.set(params.orderId, record.registration_id);
+    }
+    if (params.customerId) {
+      record.razorpay_customer_id = params.customerId;
+    }
+    if (!record.member_id) {
+      record.member_id = this.nextMemberCode();
+    }
+    if (!record.payment_code) {
+      record.payment_code = this.nextPaymentCode();
+    }
+    if (!record.profile_token) {
+      record.profile_token = createSignedProfileToken(
+        { leadId: record.lead_code, memberId: record.member_id },
+        params.thankYouTokenSecret,
+      );
+    }
+    if (!record.thank_you_token) {
+      record.thank_you_token = createSignedThankYouToken(
+        record.registration_id,
+        params.thankYouTokenSecret,
+        Date.now(),
+        this.buildThankYouClaims(record),
+      );
+    }
+    record.last_event_timestamp_ms = Math.max(
+      record.last_event_timestamp_ms,
+      params.eventTimestampMs ?? Date.now(),
+    );
+    record.updated_at = new Date().toISOString();
+    this.persistToDisk();
+
+    return {
+      registration_id: record.registration_id,
+      member_id: record.member_id,
+      full_name: record.data.full_name,
+      email: record.data.email,
+      whatsapp_number: record.data.whatsapp_number,
+      whatsapp_e164: record.data.whatsapp_e164,
+      payment_id: record.razorpay_payment_id || record.registration_id,
+      profile_token: record.profile_token,
+      whatsapp_consent_granted: true,
+    };
+  }
 
   private nextMemberCode(): string {
     this.memberSeq += 1;
@@ -459,6 +745,7 @@ export class RegistrationService {
     if (record) {
       record.welcome_notification_sent = true;
     }
+    this.persistToDisk();
     return true;
   }
 
@@ -722,10 +1009,16 @@ export class RegistrationService {
           const rzJson = (await rzRes.json()) as {
             id?: string;
             short_url?: string;
+            plan?: { item?: { amount?: number } };
           };
+          const planAmountPaise =
+            typeof rzJson.plan?.item?.amount === 'number' && rzJson.plan.item.amount > 0
+              ? rzJson.plan.item.amount
+              : 9900;
           if (rzJson.id) {
             record.razorpay_key_id = keyId;
             record.razorpay_subscription_id = rzJson.id;
+            record.razorpay_plan_amount_paise = planAmountPaise;
             record.subscription_code = this.nextSubscriptionCode();
             this.subscriptionToRegId.set(rzJson.id, record.registration_id);
 
@@ -736,7 +1029,7 @@ export class RegistrationService {
                   razorpay_subscription_id: rzJson.id,
                   razorpay_plan_id: planId,
                   short_url: rzJson.short_url || null,
-                  amount_paise: 9900,
+                  amount_paise: planAmountPaise,
                   currency: 'INR',
                   status: 'created',
                 },
@@ -798,6 +1091,7 @@ export class RegistrationService {
     }
 
     record.updated_at = new Date().toISOString();
+    this.persistToDisk();
     return this.formatSuccess(record, false);
   }
 
@@ -898,7 +1192,7 @@ export class RegistrationService {
     const isCancelledEvent = event === 'subscription.cancelled';
     const isFailedEvent = event === 'payment.failed';
 
-    const record = regId ? this.recordsById.get(regId) : undefined;
+    let record = regId ? this.recordsById.get(regId) : undefined;
 
     if (!record) {
       if (effectiveEventId) {
@@ -906,31 +1200,38 @@ export class RegistrationService {
       }
       if (
         isActivationEvent &&
-        notes &&
-        (notes.email || notes.whatsapp_e164 || payEntity?.email)
+        (notes || payEntity?.email || payEntity?.contact || subEntity?.id)
       ) {
         const fallbackRegId =
           regId || subEntity?.id || payEntity?.id || 'GROWX-MEMBER';
-        const fallbackMemberId = this.nextMemberCode();
+        record = this.createFallbackRecordFromExternal({
+          registrationId: fallbackRegId,
+          fullName: notes?.full_name || 'GrowX Member',
+          email: notes?.email || payEntity?.email || '',
+          whatsappRaw: notes?.whatsapp_e164 || payEntity?.contact || '',
+          subscriptionId: subEntity?.id || null,
+          paymentId: payEntity?.id || null,
+          customerId: subEntity?.customer_id || payEntity?.customer_id || null,
+        });
+        const welcomeMember = this.activateRecord(record, {
+          paymentId: payEntity?.id || null,
+          subscriptionId: subEntity?.id || null,
+          customerId: subEntity?.customer_id || payEntity?.customer_id || null,
+          thankYouTokenSecret,
+          eventTimestampMs,
+        });
         return {
           handled: true,
           event_type: event,
-          registration_id: fallbackRegId,
-          member_id: fallbackMemberId,
+          registration_id: record.registration_id,
+          member_id: record.member_id,
           payment_status: 'active',
-          thank_you_token: null,
-          welcome_member: {
-            registration_id: fallbackRegId,
-            member_id: fallbackMemberId,
-            full_name: notes.full_name || 'GrowX Member',
-            email: notes.email || payEntity?.email || '',
-            whatsapp_number: notes.whatsapp_e164 || payEntity?.contact || '',
-            whatsapp_e164: notes.whatsapp_e164 || payEntity?.contact || '',
-            payment_id: payEntity?.id || subEntity?.id || fallbackRegId,
-            whatsapp_consent_granted: true,
-          },
+          thank_you_token: record.thank_you_token,
+          profile_token: record.profile_token,
+          welcome_member: welcomeMember,
         };
       }
+      this.persistToDisk();
       return { handled: false, event_type: event };
     }
 
@@ -1000,6 +1301,7 @@ export class RegistrationService {
       }
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1016,6 +1318,7 @@ export class RegistrationService {
       }
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1027,25 +1330,13 @@ export class RegistrationService {
     }
 
     if (isActivationEvent) {
-      record.payment_status = 'active';
-      record.membership_active = true;
-      if (!record.member_id) {
-        record.member_id = this.nextMemberCode();
-      }
-      if (!record.thank_you_token) {
-        record.thank_you_token = createSignedThankYouToken(
-          record.registration_id,
-          thankYouTokenSecret,
-        );
-      }
-      if (!record.profile_token) {
-        record.profile_token = createSignedProfileToken(
-          { leadId: record.lead_code, memberId: record.member_id },
-          thankYouTokenSecret,
-        );
-      }
-      record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
-      record.updated_at = new Date().toISOString();
+      const welcomeMember = this.activateRecord(record, {
+        paymentId: payEntity?.id || record.razorpay_payment_id,
+        subscriptionId: subEntity?.id || record.razorpay_subscription_id,
+        customerId: subEntity?.customer_id || payEntity?.customer_id || record.razorpay_customer_id,
+        thankYouTokenSecret,
+        eventTimestampMs,
+      });
       return {
         handled: true,
         event_type: event,
@@ -1054,17 +1345,7 @@ export class RegistrationService {
         payment_status: record.payment_status,
         thank_you_token: record.thank_you_token,
         profile_token: record.profile_token,
-        welcome_member: {
-          registration_id: record.registration_id,
-          member_id: record.member_id,
-          full_name: record.data.full_name,
-          email: record.data.email,
-          whatsapp_number: record.data.whatsapp_number,
-          whatsapp_e164: record.data.whatsapp_e164,
-          payment_id: record.razorpay_payment_id || record.registration_id,
-          profile_token: record.profile_token,
-          whatsapp_consent_granted: true,
-        },
+        welcome_member: welcomeMember,
       };
     }
 
@@ -1073,6 +1354,7 @@ export class RegistrationService {
       record.membership_active = false;
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1089,6 +1371,7 @@ export class RegistrationService {
       record.thank_you_token = null;
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1105,6 +1388,7 @@ export class RegistrationService {
       record.thank_you_token = null;
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1121,6 +1405,7 @@ export class RegistrationService {
       record.thank_you_token = null;
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
+      this.persistToDisk();
       return {
         handled: true,
         event_type: event,
@@ -1229,26 +1514,28 @@ export class RegistrationService {
 
     // Prefer the authoritative server-stored subscription_id / order_id when available
     const effectiveSubId = serverSubId || clientSubId;
-    const effectiveOrderId = !effectiveSubId ? serverOrderId || clientOrderId : '';
+    const effectiveOrderId = !effectiveSubId ? serverOrderId || clientOrderId : clientOrderId;
 
     const isSubscriptionFlow = Boolean(effectiveSubId);
     const isOrderFlow = !isSubscriptionFlow && Boolean(effectiveOrderId);
 
-    const isValidSig = isSubscriptionFlow
+    const isValidSubSig = isSubscriptionFlow
       ? verifyRazorpaySubscriptionCallbackSignature(
           paymentId,
           effectiveSubId,
           signature,
           keySecret,
         )
-      : isOrderFlow
-        ? verifyRazorpayOrderCallbackSignature(
-            effectiveOrderId,
-            paymentId,
-            signature,
-            keySecret,
-          )
-        : false;
+      : false;
+    const isValidOrderSig = Boolean(effectiveOrderId)
+      ? verifyRazorpayOrderCallbackSignature(
+          effectiveOrderId,
+          paymentId,
+          signature,
+          keySecret,
+        )
+      : false;
+    const isValidSig = isValidSubSig || isValidOrderSig;
 
     if (!isValidSig) {
       console.warn('[Razorpay Verify] Signature verification failed', {
@@ -1275,54 +1562,344 @@ export class RegistrationService {
       };
     }
 
-    record.payment_status = 'active';
-    record.membership_active = true;
-    record.razorpay_payment_id = paymentId;
-    if (!record.member_id) {
-      record.member_id = this.nextMemberCode();
-    }
-    if (!record.payment_code) {
-      record.payment_code = this.nextPaymentCode();
-    }
-    if (isSubscriptionFlow) {
-      record.razorpay_subscription_id = effectiveSubId;
-    } else if (isOrderFlow) {
-      record.razorpay_order_id = effectiveOrderId;
-    }
-    record.thank_you_token = createSignedThankYouToken(
-      regId,
-      deps.thankYouTokenSecret,
-    );
-    record.profile_token = createSignedProfileToken(
-      { leadId: record.lead_code, memberId: record.member_id },
-      deps.thankYouTokenSecret,
-    );
-    record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, Date.now());
-    record.updated_at = new Date().toISOString();
+    const welcomeMember = this.activateRecord(record, {
+      paymentId,
+      subscriptionId: isSubscriptionFlow ? effectiveSubId : undefined,
+      orderId: isOrderFlow ? effectiveOrderId : undefined,
+      thankYouTokenSecret: deps.thankYouTokenSecret,
+    });
 
     return {
       ok: true,
       statusCode: 200,
-      thank_you_token: record.thank_you_token,
-      redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token)}`,
-      welcome_member: {
+      thank_you_token: record.thank_you_token!,
+      redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token!)}`,
+      welcome_member: welcomeMember,
+    };
+  }
+
+  /**
+   * Authoritative async verification for Razorpay Checkout callbacks:
+   * 1. Runs cryptographic HMAC signature verification first (fast path).
+   * 2. If signature is valid but the local RAM/disk record was lost (e.g., server restart or multi-worker Hostinger),
+   *    OR if a real UPI/subscription checkout flow returns without matching client signature,
+   *    verifies payment/subscription status directly against Razorpay's authoritative server API
+   *    (`GET /v1/subscriptions/{id}` and/or `GET /v1/payments/{id}`) using server-only Key ID + Secret.
+   */
+  async verifyRazorpayPaymentCallbackAsync(
+    input: {
+      registration_id?: string;
+      razorpay_payment_id?: string;
+      razorpay_subscription_id?: string;
+      razorpay_order_id?: string;
+      razorpay_signature?: string;
+      full_name?: string;
+      email?: string;
+      whatsapp_number?: string;
+    },
+    deps: {
+      razorpayKeyId?: string;
+      razorpayKeySecret?: string;
+      thankYouTokenSecret?: string;
+      fetchFn?: typeof fetch;
+    },
+  ): Promise<{
+    ok: boolean;
+    statusCode: number;
+    message?: string;
+    redirect_url?: string;
+    thank_you_token?: string;
+    welcome_member?: WelcomeMemberDetails;
+  }> {
+    const syncOutcome = this.verifyRazorpayPaymentCallback(input, {
+      razorpayKeySecret: deps.razorpayKeySecret,
+      thankYouTokenSecret: deps.thankYouTokenSecret,
+    });
+
+    if (syncOutcome.ok) {
+      return syncOutcome;
+    }
+
+    // Do not bypass explicit reference mismatch (403) or missing secret (503)
+    if (syncOutcome.statusCode === 403 || syncOutcome.statusCode === 503) {
+      return syncOutcome;
+    }
+
+    const keyId = deps.razorpayKeyId?.trim() || '';
+    const keySecret = deps.razorpayKeySecret?.trim() || '';
+    if (!keyId || !keySecret) {
+      return syncOutcome;
+    }
+
+    const fetchImpl = deps.fetchFn ?? fetch;
+    const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const providedRegId = input.registration_id?.trim() || '';
+    const existingRecord = providedRegId ? this.recordsById.get(providedRegId) : undefined;
+    const subId = (
+      existingRecord?.razorpay_subscription_id ||
+      input.razorpay_subscription_id ||
+      ''
+    ).trim();
+    const paymentId = input.razorpay_payment_id?.trim() || '';
+
+    // Never call Razorpay API with unvalidated path characters
+    const isSafeSubId = /^sub_[A-Za-z0-9]+$/.test(subId);
+    const isSafePayId = /^pay_[A-Za-z0-9]+$/.test(paymentId);
+
+    if (!isSafeSubId && !isSafePayId) {
+      return syncOutcome;
+    }
+
+    let rzPaidConfirmed = false;
+    let rzNotes: Record<string, string | undefined> = {};
+    let confirmedPayId = isSafePayId ? paymentId : '';
+    let confirmedSubId = isSafeSubId ? subId : '';
+    let confirmedCustomerId = '';
+    let confirmedEmail = '';
+    let confirmedContact = '';
+
+    // 1. Check authoritative Razorpay Subscription status
+    if (isSafeSubId) {
+      try {
+        const subRes = await fetchImpl(
+          `https://api.razorpay.com/v1/subscriptions/${encodeURIComponent(subId)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (subRes.ok) {
+          const subJson = (await subRes.json()) as {
+            id?: string;
+            status?: string;
+            paid_count?: number;
+            customer_id?: string;
+            notes?: Record<string, string | undefined>;
+          };
+          if (subJson.notes && typeof subJson.notes === 'object') {
+            rzNotes = { ...rzNotes, ...subJson.notes };
+          }
+          if (subJson.customer_id) confirmedCustomerId = subJson.customer_id;
+          const noteRegId = subJson.notes?.registration_id?.trim();
+          if (providedRegId && noteRegId && providedRegId !== noteRegId) {
+            return {
+              ok: false,
+              statusCode: 403,
+              message: 'Subscription does not belong to this registration.',
+            };
+          }
+          if (
+            subJson.status === 'active' ||
+            (typeof subJson.paid_count === 'number' && subJson.paid_count >= 1)
+          ) {
+            rzPaidConfirmed = true;
+          }
+        }
+      } catch {
+        // Fall through to payment check
+      }
+    }
+
+    // 2. Check authoritative Razorpay Payment status
+    if (isSafePayId) {
+      try {
+        const payRes = await fetchImpl(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Basic ${authHeader}` },
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (payRes.ok) {
+          const payJson = (await payRes.json()) as {
+            id?: string;
+            status?: string;
+            captured?: boolean;
+            email?: string;
+            contact?: string;
+            customer_id?: string;
+            notes?: Record<string, string | undefined>;
+          };
+          if (payJson.notes && typeof payJson.notes === 'object') {
+            rzNotes = { ...rzNotes, ...payJson.notes };
+          }
+          if (payJson.email) confirmedEmail = payJson.email;
+          if (payJson.contact) confirmedContact = payJson.contact;
+          if (payJson.customer_id) confirmedCustomerId = payJson.customer_id;
+          const noteRegId = payJson.notes?.registration_id?.trim();
+          if (providedRegId && noteRegId && providedRegId !== noteRegId) {
+            return {
+              ok: false,
+              statusCode: 403,
+              message: 'Payment does not belong to this registration.',
+            };
+          }
+          if (payJson.status === 'captured' || payJson.captured === true) {
+            rzPaidConfirmed = true;
+            confirmedPayId = payJson.id || paymentId;
+          }
+        }
+      } catch {
+        // Ignore network failure and return syncOutcome if still unconfirmed
+      }
+    }
+
+    if (!rzPaidConfirmed) {
+      return syncOutcome;
+    }
+
+    const effectiveRegId =
+      providedRegId ||
+      rzNotes.registration_id?.trim() ||
+      (confirmedSubId ? this.subscriptionToRegId.get(confirmedSubId) : undefined) ||
+      confirmedSubId ||
+      confirmedPayId;
+
+    if (!effectiveRegId) {
+      return syncOutcome;
+    }
+
+    let record = this.recordsById.get(effectiveRegId);
+    if (!record) {
+      record = this.createFallbackRecordFromExternal({
+        registrationId: effectiveRegId,
+        fullName: rzNotes.full_name || input.full_name || 'GrowX Member',
+        email: rzNotes.email || confirmedEmail || input.email || '',
+        whatsappRaw: rzNotes.whatsapp_e164 || confirmedContact || input.whatsapp_number || '',
+        studentsInFamily: rzNotes.students_in_family || '1',
+        userType: rzNotes.user_type || 'student',
+        subscriptionId: confirmedSubId || null,
+        paymentId: confirmedPayId || null,
+        customerId: confirmedCustomerId || null,
+      });
+    }
+
+    const welcomeMember = this.activateRecord(record, {
+      paymentId: confirmedPayId || record.razorpay_payment_id,
+      subscriptionId: confirmedSubId || record.razorpay_subscription_id,
+      customerId: confirmedCustomerId || record.razorpay_customer_id,
+      thankYouTokenSecret: deps.thankYouTokenSecret,
+    });
+
+    return {
+      ok: true,
+      statusCode: 200,
+      thank_you_token: record.thank_you_token!,
+      redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token!)}`,
+      welcome_member: welcomeMember,
+    };
+  }
+
+  /**
+   * Authoritative registration payment status check used for live status polling
+   * and recovery after UPI / mobile checkout redirects.
+   */
+  async checkAndSyncRegistrationStatus(
+    params: {
+      registrationId?: string;
+      subscriptionId?: string;
+      syncWithRazorpay?: boolean;
+    },
+    deps: {
+      razorpayKeyId?: string;
+      razorpayKeySecret?: string;
+      thankYouTokenSecret?: string;
+      fetchFn?: typeof fetch;
+    } = {},
+  ): Promise<{
+    found: boolean;
+    registration_id?: string;
+    payment_status: PaymentStatus;
+    membership_active: boolean;
+    member_id?: string | null;
+    thank_you_token?: string | null;
+    redirect_url?: string | null;
+    welcome_member?: WelcomeMemberDetails;
+  }> {
+    const cleanRegId = params.registrationId?.trim() || '';
+    const cleanSubId = params.subscriptionId?.trim() || '';
+    const mappedRegId = cleanSubId ? this.subscriptionToRegId.get(cleanSubId) : undefined;
+    const effectiveRegId = cleanRegId || mappedRegId || '';
+    const record = effectiveRegId ? this.recordsById.get(effectiveRegId) : undefined;
+
+    if (record && record.membership_active && record.payment_status === 'active') {
+      if (!record.thank_you_token) {
+        record.thank_you_token = createSignedThankYouToken(
+          record.registration_id,
+          deps.thankYouTokenSecret,
+          Date.now(),
+          this.buildThankYouClaims(record),
+        );
+        this.persistToDisk();
+      }
+      return {
+        found: true,
         registration_id: record.registration_id,
+        payment_status: 'active',
+        membership_active: true,
         member_id: record.member_id,
-        full_name: record.data.full_name,
-        email: record.data.email,
-        whatsapp_number: record.data.whatsapp_number,
-        whatsapp_e164: record.data.whatsapp_e164,
-        payment_id: record.razorpay_payment_id || record.registration_id,
-        profile_token: record.profile_token,
-        whatsapp_consent_granted: true,
-      },
+        thank_you_token: record.thank_you_token,
+        redirect_url: `/thank-you?token=${encodeURIComponent(record.thank_you_token)}`,
+      };
+    }
+
+    const subIdToQuery = record?.razorpay_subscription_id || cleanSubId;
+    if (
+      params.syncWithRazorpay &&
+      subIdToQuery &&
+      /^sub_[A-Za-z0-9]+$/.test(subIdToQuery) &&
+      deps.razorpayKeyId?.trim() &&
+      deps.razorpayKeySecret?.trim()
+    ) {
+      const reconciled = await this.verifyRazorpayPaymentCallbackAsync(
+        {
+          registration_id: effectiveRegId || undefined,
+          razorpay_subscription_id: subIdToQuery,
+        },
+        deps,
+      );
+      if (reconciled.ok && reconciled.thank_you_token && reconciled.redirect_url) {
+        return {
+          found: true,
+          registration_id: reconciled.welcome_member?.registration_id || effectiveRegId,
+          payment_status: 'active',
+          membership_active: true,
+          member_id: reconciled.welcome_member?.member_id || null,
+          thank_you_token: reconciled.thank_you_token,
+          redirect_url: reconciled.redirect_url,
+          welcome_member: reconciled.welcome_member,
+        };
+      }
+    }
+
+    if (!record) {
+      return {
+        found: false,
+        payment_status: 'pending_payment',
+        membership_active: false,
+        thank_you_token: null,
+        redirect_url: null,
+      };
+    }
+
+    return {
+      found: true,
+      registration_id: record.registration_id,
+      payment_status: record.payment_status,
+      membership_active: record.membership_active,
+      member_id: record.member_id,
+      thank_you_token: null,
+      redirect_url: null,
     };
   }
 
   /**
    * Authorizes access to the /thank-you confirmation page ONLY when both:
    * 1. The signed HMAC token is valid and unexpired, AND
-   * 2. The backend record is confirmed active (never pending, authenticated-only, failed, paused, or cancelled).
+   * 2. The backend record (or HMAC-signed verified claims on another worker/post-restart)
+   *    is confirmed active (never pending, authenticated-only, failed, paused, or cancelled).
    */
   verifyThankYouAccess(
     token: string | undefined,
@@ -1344,6 +1921,27 @@ export class RegistrationService {
 
     const record = this.recordsById.get(tokenCheck.registrationId);
     if (!record) {
+      // Support multi-worker / post-restart verification via HMAC-signed verified claims
+      if (tokenCheck.claims?.active) {
+        const claims = tokenCheck.claims;
+        const prefillParams = new URLSearchParams();
+        if (claims.full_name) prefillParams.set('name', claims.full_name);
+        if (claims.whatsapp_number) prefillParams.set('whatsapp', claims.whatsapp_number);
+        if (claims.email) prefillParams.set('email', claims.email);
+        const paymentRef = claims.payment_id || tokenCheck.registrationId;
+        if (paymentRef) prefillParams.set('payment_id', paymentRef);
+        if (claims.member_id) prefillParams.set('member_id', claims.member_id);
+        if (claims.profile_token) prefillParams.set('profile_token', claims.profile_token);
+
+        return {
+          verified: true,
+          statusCode: 200,
+          registration_id: tokenCheck.registrationId,
+          member_id: claims.member_id || null,
+          member_name: claims.full_name,
+          profile_form_url: `/family-profile?${prefillParams.toString()}`,
+        };
+      }
       return {
         verified: false,
         statusCode: 403,
@@ -1414,7 +2012,7 @@ export class RegistrationService {
               key_id: record.razorpay_key_id!,
               subscription_id: record.razorpay_subscription_id,
               order_id: record.razorpay_order_id,
-              amount: 9900,
+              amount: record.razorpay_plan_amount_paise ?? 9900,
               currency: 'INR',
             }
           : null,
