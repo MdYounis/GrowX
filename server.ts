@@ -43,7 +43,11 @@ import {
   type OpportunityRecord,
   type StudentMatchProfile,
 } from './server/opportunityMatcher';
-import { getSupabaseConfigFromEnv, isSupabaseConfigured } from './server/supabaseStore';
+import {
+  getSupabaseConfigFromEnv,
+  isSupabaseConfigured,
+  isValidSupabaseProjectUrl,
+} from './server/supabaseStore';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -197,25 +201,72 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
+    const supabaseCfg = getSupabaseConfigFromEnv();
+    const supabaseUrlValid = Boolean(supabaseCfg.url && isValidSupabaseProjectUrl(supabaseCfg.url));
+    const supabaseSecretPresent = Boolean(
+      supabaseCfg.serviceRoleKey && supabaseCfg.serviceRoleKey.length > 20,
+    );
+    const supabaseConfigured = isSupabaseConfigured(supabaseCfg);
+
     const hasRzKey = Boolean(process.env.RAZORPAY_KEY_ID?.trim());
     const hasRzSecret = Boolean(process.env.RAZORPAY_KEY_SECRET?.trim());
     const hasRzPlan = Boolean(process.env.RAZORPAY_PLAN_ID?.trim());
     const hasRzWebhook = Boolean(process.env.RAZORPAY_WEBHOOK_SECRET?.trim());
+    const razorpayConfigured = hasRzKey && hasRzSecret;
+
+    const emailEnabled = process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true';
     const hasSmtp = Boolean(
       process.env.EMAIL_SMTP_HOST?.trim() &&
         process.env.EMAIL_SMTP_USER?.trim() &&
         process.env.EMAIL_SMTP_PASS?.trim(),
     );
+    const emailConfigured = emailEnabled && hasSmtp;
+
+    const whatsappConfigured = Boolean(
+      process.env.WHATSAPP_API_TOKEN?.trim() &&
+        process.env.WHATSAPP_PHONE_NUMBER_ID?.trim(),
+    );
+
+    const makeCfg = getMakeScenarioConfigFromEnv();
+    const makeAutomationConfigured = Boolean(
+      makeCfg.defaultWebhookUrl ||
+        makeCfg.leadWebhookUrl ||
+        makeCfg.paymentWebhookUrl ||
+        makeCfg.profileWebhookUrl ||
+        makeCfg.subscriptionWebhookUrl,
+    );
+
+    const smsEnabled = process.env.ENABLE_SMS_NOTIFICATIONS === 'true';
+    const smsConfigured = Boolean(smsEnabled && process.env.SMS_API_KEY?.trim());
+
+    const serviceChecks: Array<{ key: string; connected: boolean }> = [
+      { key: 'razorpay', connected: razorpayConfigured },
+      { key: 'email_automation', connected: emailConfigured },
+      { key: 'supabase', connected: supabaseConfigured },
+      { key: 'whatsapp_api', connected: whatsappConfigured },
+      { key: 'make_automation', connected: makeAutomationConfigured },
+      { key: 'sms_api', connected: smsConfigured },
+    ];
+
+    const connectedServices = serviceChecks.filter((s) => s.connected).map((s) => s.key);
+    const missingServices = serviceChecks.filter((s) => !s.connected).map((s) => s.key);
+
     res.json({
       status: 'ok',
       service: 'growx-landing',
-      supabase_configured: isSupabaseConfigured(getSupabaseConfigFromEnv()),
-      razorpay_configured: hasRzKey && hasRzSecret,
+      supabase_configured: supabaseConfigured,
+      supabase_url_valid: supabaseUrlValid,
+      supabase_secret_key_present: supabaseSecretPresent,
+      razorpay_configured: razorpayConfigured,
       razorpay_plan_configured: hasRzPlan,
       razorpay_webhook_configured: hasRzWebhook,
-      email_enabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
+      email_enabled: emailEnabled,
       smtp_configured: hasSmtp,
-      sms_enabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
+      whatsapp_configured: whatsappConfigured,
+      make_automation_configured: makeAutomationConfigured,
+      sms_enabled: smsEnabled,
+      connected_services: connectedServices,
+      missing_services: missingServices,
     });
   });
 

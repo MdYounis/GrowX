@@ -989,6 +989,17 @@ export class RegistrationService {
         supabaseLeadUuid = sbLead.data[0].id;
         record.lead_code = sbLead.data[0].lead_code || registrationId;
         record.supabase_status = 'saved';
+        // Also keep existing live "popup form" table synced (best-effort, non-blocking)
+        void insertPopupFormToSupabase(
+          {
+            Name: validated.full_name,
+            'Whatsaap No': validated.whatsapp_e164,
+            email: validated.email,
+            'No Students in family': String(validated.students_in_family),
+            'student / parent': validated.user_type,
+          },
+          { config: deps.supabaseConfig, fetchFn: fetchImpl },
+        );
       } else if (sbLead.status === 404) {
         // Live project uses the existing "popup form" table — save directly there
         const popupRes = await insertPopupFormToSupabase(

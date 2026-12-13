@@ -20,10 +20,55 @@ export interface SupabaseRestResponse<T = unknown> {
   error?: string;
 }
 
-export function getSupabaseConfigFromEnv(): SupabaseConfig {
+export function cleanEnvValue(raw: string | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function normalizeSupabaseProjectUrl(raw: string | undefined): string {
+  const cleaned = cleanEnvValue(raw).replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^https?:\/\//i.test(cleaned)) {
+    return cleaned;
+  }
+  // Auto-prepend https:// when a user pastes bare hostname like xyz.supabase.co in hPanel
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(cleaned)) {
+    return `https://${cleaned}`;
+  }
+  return cleaned;
+}
+
+export function getSupabaseConfigFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): SupabaseConfig {
+  const rawUrl =
+    env.SUPABASE_URL ||
+    env.SUPABASE_PROJECT_URL ||
+    env.NEXT_PUBLIC_SUPABASE_URL ||
+    env.VITE_SUPABASE_URL;
+
+  // Strictly server-side secret / service-role key aliases (never falls back to anon/publishable key)
+  const rawSecretKey =
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.SUPABASE_SECRET_KEY ||
+    env.SUPABASE_SERVICE_KEY ||
+    env.SUPABASE_KEY;
+
+  const cleanedSecret = cleanEnvValue(rawSecretKey);
+  const safeSecretKey = cleanedSecret.startsWith('sb_publishable_')
+    ? ''
+    : cleanedSecret;
+
   return {
-    url: process.env.SUPABASE_URL?.trim(),
-    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+    url: normalizeSupabaseProjectUrl(rawUrl),
+    serviceRoleKey: safeSecretKey,
   };
 }
 
@@ -39,8 +84,8 @@ export function createSupabaseAdminClient(
   fetchFn?: typeof fetch,
 ): SupabaseClient | null {
   if (!isSupabaseConfigured(config)) return null;
-  const url = config.url!.trim().replace(/\/+$/, '');
-  const key = config.serviceRoleKey!.trim();
+  const url = normalizeSupabaseProjectUrl(config.url);
+  const key = cleanEnvValue(config.serviceRoleKey);
 
   if (fetchFn) {
     return createClient(url, key, {
@@ -60,9 +105,10 @@ export function createSupabaseAdminClient(
 }
 
 export function isValidSupabaseProjectUrl(rawUrl: string | undefined): boolean {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const normalized = normalizeSupabaseProjectUrl(rawUrl);
+  if (!normalized) return false;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(normalized);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
     // Require genuine https Supabase domain or custom https API host (never localhost/private IP)
@@ -86,10 +132,11 @@ export function isValidSupabaseProjectUrl(rawUrl: string | undefined): boolean {
 export function isSupabaseConfigured(
   config: SupabaseConfig = getSupabaseConfigFromEnv(),
 ): boolean {
+  const secretKey = cleanEnvValue(config.serviceRoleKey);
   return Boolean(
     isValidSupabaseProjectUrl(config.url) &&
-      config.serviceRoleKey &&
-      config.serviceRoleKey.trim().length > 20,
+      secretKey.length > 20 &&
+      !secretKey.startsWith('sb_publishable_'),
   );
 }
 
@@ -114,8 +161,8 @@ export async function supabaseRequest<T = unknown>(
     };
   }
 
-  const baseUrl = config.url!.trim().replace(/\/+$/, '');
-  const serviceKey = config.serviceRoleKey!.trim();
+  const baseUrl = normalizeSupabaseProjectUrl(config.url);
+  const serviceKey = cleanEnvValue(config.serviceRoleKey);
   const fetchImpl = options.fetchFn ?? fetch;
 
   const headers: Record<string, string> = {
