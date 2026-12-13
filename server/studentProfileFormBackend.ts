@@ -10,6 +10,7 @@ import {
 import {
   isSupabaseConfigured,
   supabaseRequest,
+  updateFamilyWelcomeEmailStatusInSupabase,
   type SupabaseConfig,
 } from './supabaseStore';
 import {
@@ -176,6 +177,7 @@ export async function saveFamilyProfileSubmission(
   let syncedToSupabase = false;
   let syncedToMake = false;
   let syncedToGoogleSheets = false;
+  let sbFamilyRowId: string | null = null;
 
   // 1. Primary Source of Truth: Supabase PostgreSQL (when configured)
   if (isSupabaseConfigured(deps.supabaseConfig)) {
@@ -207,6 +209,7 @@ export async function saveFamilyProfileSubmission(
             payload.communicationPreferences.promotionalConsent === 'Haan',
           consent_accepted: Boolean(payload.consentRecords.confirmSingleConsent),
           consent_accepted_at: payload.submittedAt || new Date().toISOString(),
+          membership_status: 'active',
         },
         config: deps.supabaseConfig,
         fetchFn: fetchImpl,
@@ -216,6 +219,7 @@ export async function saveFamilyProfileSubmission(
     const sbFamily = familyInsert.ok && familyInsert.data?.[0] ? familyInsert.data[0] : null;
     if (sbFamily) {
       syncedToSupabase = true;
+      sbFamilyRowId = sbFamily.id;
       familyId = sbFamily.family_code || familyId;
 
       // Save alternate contacts with allow_automated_messaging strictly FALSE
@@ -402,6 +406,17 @@ export async function saveFamilyProfileSubmission(
     emailConfig,
     { sendMailFn: deps.sendMailFn },
   );
+
+  if (
+    sbFamilyRowId &&
+    (welcomeEmailStatus === 'sent' || welcomeEmailStatus === 'failed') &&
+    isSupabaseConfigured(deps.supabaseConfig)
+  ) {
+    void updateFamilyWelcomeEmailStatusInSupabase(sbFamilyRowId, welcomeEmailStatus, {
+      config: deps.supabaseConfig,
+      fetchFn: fetchImpl,
+    });
+  }
 
   return {
     success: true,

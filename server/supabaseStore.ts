@@ -303,6 +303,68 @@ export async function recordIntegrationOutboxInSupabase(
   );
 }
 
+export async function updateLeadStatusInSupabase(
+  params: {
+    leadCode?: string | null;
+    email?: string | null;
+    leadStatus: 'pending_payment' | 'checkout_initiated' | 'converted' | 'payment_failed' | 'cancelled';
+  },
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<unknown>> {
+  const cleanCode = params.leadCode?.trim() || '';
+  const cleanEmail = params.email?.trim().toLowerCase() || '';
+  const nowIso = new Date().toISOString();
+
+  if (cleanCode && /^GRX-LEAD-\d+$/i.test(cleanCode)) {
+    return supabaseRequest(
+      `leads?lead_code=eq.${encodeURIComponent(cleanCode)}`,
+      {
+        method: 'PATCH',
+        body: { lead_status: params.leadStatus, updated_at: nowIso },
+        config: deps?.config,
+        fetchFn: deps?.fetchFn,
+      },
+    );
+  }
+
+  if (cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return supabaseRequest(
+      `leads?email=ilike.${encodeURIComponent(cleanEmail)}`,
+      {
+        method: 'PATCH',
+        body: { lead_status: params.leadStatus, updated_at: nowIso },
+        config: deps?.config,
+        fetchFn: deps?.fetchFn,
+      },
+    );
+  }
+
+  return { ok: false, configured: true, status: 400, data: null, error: 'missing_lead_identifier' };
+}
+
+export async function updateFamilyWelcomeEmailStatusInSupabase(
+  familyRowId: string,
+  welcomeEmailStatus: 'sent' | 'failed' | 'disabled' | 'not_configured',
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<SupabaseRestResponse<unknown>> {
+  const cleanId = familyRowId.trim();
+  if (!cleanId) {
+    return { ok: false, configured: true, status: 400, data: null, error: 'missing_family_id' };
+  }
+  return supabaseRequest(
+    `families?id=eq.${encodeURIComponent(cleanId)}`,
+    {
+      method: 'PATCH',
+      body: {
+        welcome_email_status: welcomeEmailStatus,
+        updated_at: new Date().toISOString(),
+      },
+      config: deps?.config,
+      fetchFn: deps?.fetchFn,
+    },
+  );
+}
+
 /**
  * Checks the live Supabase `families` table to see whether a member has already
  * submitted the Detailed Family & Student Profile Form (matched by email or 10-digit WhatsApp).

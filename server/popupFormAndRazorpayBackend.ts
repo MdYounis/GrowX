@@ -22,6 +22,7 @@ import {
   insertPopupFormToSupabase,
   isSupabaseConfigured,
   recordWebhookEventInSupabase,
+  updateLeadStatusInSupabase,
   upsertSubscriptionToSupabase,
   type SupabaseConfig,
 } from './supabaseStore';
@@ -1249,6 +1250,15 @@ export class RegistrationService {
           entity?: {
             id?: string;
             customer_id?: string;
+            plan_id?: string;
+            status?: string;
+            short_url?: string;
+            paid_count?: number;
+            total_count?: number;
+            current_start?: number;
+            current_end?: number;
+            charge_at?: number;
+            ended_at?: number;
             notes?: {
               registration_id?: string;
               full_name?: string;
@@ -1263,6 +1273,11 @@ export class RegistrationService {
             customer_id?: string;
             email?: string;
             contact?: string;
+            amount?: number;
+            currency?: string;
+            method?: string;
+            status?: string;
+            error_description?: string;
             notes?: {
               registration_id?: string;
               full_name?: string;
@@ -1275,6 +1290,7 @@ export class RegistrationService {
     },
     thankYouTokenSecret?: string,
     eventId?: string,
+    supabaseDeps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
   ): {
     handled: boolean;
     duplicate?: boolean;
@@ -1332,6 +1348,146 @@ export class RegistrationService {
 
     let record = regId ? this.recordsById.get(regId) : undefined;
 
+    const toIsoFromUnix = (ts?: number): string | null =>
+      typeof ts === 'number' && ts > 0 ? new Date(ts * 1000).toISOString() : null;
+
+    const resolveSubscriptionStatus = ():
+      | 'created'
+      | 'authenticated'
+      | 'active'
+      | 'pending'
+      | 'halted'
+      | 'paused'
+      | 'cancelled'
+      | 'completed'
+      | 'expired' => {
+      if (isActivationEvent) return 'active';
+      if (isMandateAuthenticatedOnly) return 'authenticated';
+      if (isPausedEvent) return 'paused';
+      if (isCancelledEvent) return 'cancelled';
+      if (isHaltedEvent) return 'halted';
+      if (isPendingEvent) return 'pending';
+      const rawStatus = subEntity?.status?.toLowerCase();
+      if (
+        rawStatus === 'created' ||
+        rawStatus === 'authenticated' ||
+        rawStatus === 'active' ||
+        rawStatus === 'pending' ||
+        rawStatus === 'halted' ||
+        rawStatus === 'paused' ||
+        rawStatus === 'cancelled' ||
+        rawStatus === 'completed' ||
+        rawStatus === 'expired'
+      ) {
+        return rawStatus;
+      }
+      return 'created';
+    };
+
+    const syncWebhookEventAndStateToSupabase = (
+      processingStatus: 'received' | 'processed' | 'ignored_out_of_order',
+      targetRecord?: RegistrationRecord,
+    ) => {
+      const sbCfg = supabaseDeps?.config;
+      if (!isSupabaseConfigured(sbCfg)) return;
+
+      const resolvedSubId = subEntity?.id || targetRecord?.razorpay_subscription_id || null;
+      const resolvedPayId = payEntity?.id || targetRecord?.razorpay_payment_id || null;
+      const resolvedCustId =
+        subEntity?.customer_id ||
+        payEntity?.customer_id ||
+        targetRecord?.razorpay_customer_id ||
+        null;
+      const resolvedEmail =
+        targetRecord?.data?.email || notes?.email || payEntity?.email || null;
+      const nowIso = new Date().toISOString();
+
+      void recordWebhookEventInSupabase(
+        {
+          razorpay_event_id: effectiveEventId || `evt-${Date.now()}`,
+          event_type: event || 'unknown',
+          event_created_at: new Date(eventTimestampMs).toISOString(),
+          razorpay_subscription_id: resolvedSubId,
+          razorpay_payment_id: resolvedPayId,
+          signature_verified: true,
+          processing_status: processingStatus,
+          payload_sanitized: {
+            event: event || 'unknown',
+            registration_id: targetRecord?.registration_id || regId || null,
+            member_id: targetRecord?.member_id || null,
+            subscription_id: resolvedSubId,
+            payment_id: resolvedPayId,
+            customer_id: resolvedCustId,
+            plan_id: subEntity?.plan_id || null,
+            amount_paise: payEntity?.amount || targetRecord?.razorpay_plan_amount_paise || null,
+            method: payEntity?.method || null,
+            status: resolveSubscriptionStatus(),
+          },
+          error_message: isFailedEvent ? payEntity?.error_description || null : null,
+          processed_at: nowIso,
+        },
+        supabaseDeps,
+      );
+
+      if (processingStatus === 'processed' && resolvedSubId) {
+        const planId =
+          subEntity?.plan_id?.trim() ||
+          process.env.RAZORPAY_PLAN_ID?.trim() ||
+          'plan_growx';
+        const amountPaise =
+          typeof payEntity?.amount === 'number' && payEntity.amount > 0
+            ? payEntity.amount
+            : targetRecord?.razorpay_plan_amount_paise || 9900;
+
+        void upsertSubscriptionToSupabase(
+          {
+            razorpay_subscription_id: resolvedSubId,
+            razorpay_customer_id: resolvedCustId,
+            razorpay_plan_id: planId,
+            short_url: subEntity?.short_url || targetRecord?.checkout_url || null,
+            amount_paise: amountPaise,
+            currency: payEntity?.currency || 'INR',
+            status: resolveSubscriptionStatus(),
+            paid_count:
+              typeof subEntity?.paid_count === 'number'
+                ? subEntity.paid_count
+                : isActivationEvent
+                  ? 1
+                  : 0,
+            total_count:
+              typeof subEntity?.total_count === 'number' ? subEntity.total_count : 120,
+            current_start: toIsoFromUnix(subEntity?.current_start),
+            current_end: toIsoFromUnix(subEntity?.current_end),
+            charge_at: toIsoFromUnix(subEntity?.charge_at),
+            ended_at: toIsoFromUnix(subEntity?.ended_at),
+            last_event_at: new Date(eventTimestampMs).toISOString(),
+            updated_at: nowIso,
+          },
+          supabaseDeps,
+        );
+      }
+
+      if (processingStatus === 'processed') {
+        const nextLeadStatus = isActivationEvent
+          ? 'converted'
+          : isCancelledEvent
+            ? 'cancelled'
+            : isFailedEvent
+              ? 'payment_failed'
+              : null;
+        if (nextLeadStatus) {
+          void updateLeadStatusInSupabase(
+            {
+              leadCode: targetRecord?.lead_code || null,
+              email: resolvedEmail,
+              leadStatus: nextLeadStatus,
+            },
+            supabaseDeps,
+          );
+        }
+      }
+    };
+
     if (!record) {
       if (effectiveEventId) {
         this.processedWebhookEventIds.add(effectiveEventId);
@@ -1358,6 +1514,7 @@ export class RegistrationService {
           thankYouTokenSecret,
           eventTimestampMs,
         });
+        syncWebhookEventAndStateToSupabase('processed', record);
         return {
           handled: true,
           event_type: event,
@@ -1369,6 +1526,18 @@ export class RegistrationService {
           welcome_member: welcomeMember,
         };
       }
+      // Still track webhook + subscription status in Supabase even when local memory has no matching registration (e.g. post-restart pause/cancel/fail)
+      const isLifecycleEvent =
+        isMandateAuthenticatedOnly ||
+        isPaymentAuthorizedOnly ||
+        isPendingEvent ||
+        isPausedEvent ||
+        isCancelledEvent ||
+        isHaltedEvent ||
+        isFailedEvent;
+      syncWebhookEventAndStateToSupabase(
+        isLifecycleEvent ? 'processed' : 'received',
+      );
       this.persistToDisk();
       return { handled: false, event_type: event };
     }
@@ -1382,6 +1551,7 @@ export class RegistrationService {
       if (effectiveEventId) {
         this.processedWebhookEventIds.add(effectiveEventId);
       }
+      syncWebhookEventAndStateToSupabase('ignored_out_of_order', record);
       return {
         handled: false,
         ignored_out_of_order: true,
@@ -1411,26 +1581,6 @@ export class RegistrationService {
       }
     }
 
-    // Record best-effort webhook audit log to Supabase when configured
-    if (isSupabaseConfigured()) {
-      void recordWebhookEventInSupabase({
-        razorpay_event_id: effectiveEventId || `evt-${Date.now()}`,
-        event_type: event,
-        event_created_at: new Date(eventTimestampMs).toISOString(),
-        razorpay_subscription_id: subEntity?.id || record.razorpay_subscription_id,
-        razorpay_payment_id: payEntity?.id || record.razorpay_payment_id,
-        signature_verified: true,
-        processing_status: 'processed',
-        payload_sanitized: {
-          event,
-          registration_id: record.registration_id,
-          subscription_id: subEntity?.id || null,
-          payment_id: payEntity?.id || null,
-        },
-        processed_at: new Date().toISOString(),
-      });
-    }
-
     if (isMandateAuthenticatedOnly) {
       // Mandate authenticated != payment captured. Keep membership inactive until verified payment arrives.
       if (!record.membership_active) {
@@ -1440,6 +1590,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1457,6 +1608,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1475,6 +1627,7 @@ export class RegistrationService {
         thankYouTokenSecret,
         eventTimestampMs,
       });
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1493,6 +1646,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1510,6 +1664,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1527,6 +1682,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1544,6 +1700,7 @@ export class RegistrationService {
       record.last_event_timestamp_ms = Math.max(record.last_event_timestamp_ms, eventTimestampMs);
       record.updated_at = new Date().toISOString();
       this.persistToDisk();
+      syncWebhookEventAndStateToSupabase('processed', record);
       return {
         handled: true,
         event_type: event,
@@ -1554,6 +1711,7 @@ export class RegistrationService {
       };
     }
 
+    syncWebhookEventAndStateToSupabase('received', record);
     return {
       handled: false,
       event_type: event,
@@ -1706,6 +1864,29 @@ export class RegistrationService {
       orderId: isOrderFlow ? effectiveOrderId : undefined,
       thankYouTokenSecret: deps.thankYouTokenSecret,
     });
+
+    if (isSupabaseConfigured()) {
+      const nowIso = new Date().toISOString();
+      if (isSubscriptionFlow && effectiveSubId) {
+        void upsertSubscriptionToSupabase({
+          razorpay_subscription_id: effectiveSubId,
+          razorpay_customer_id: record.razorpay_customer_id || null,
+          razorpay_plan_id: process.env.RAZORPAY_PLAN_ID?.trim() || 'plan_growx',
+          short_url: record.checkout_url || null,
+          amount_paise: record.razorpay_plan_amount_paise || 9900,
+          currency: 'INR',
+          status: 'active',
+          paid_count: 1,
+          last_event_at: nowIso,
+          updated_at: nowIso,
+        });
+      }
+      void updateLeadStatusInSupabase({
+        leadCode: record.lead_code,
+        email: record.data.email,
+        leadStatus: 'converted',
+      });
+    }
 
     return {
       ok: true,

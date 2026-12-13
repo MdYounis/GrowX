@@ -859,4 +859,85 @@ test('processRegistration detects an existing active GrowX member and returns al
   assert.equal(createSubCalls, 0, 'Must NOT create a duplicate Razorpay subscription for an existing paid member');
 });
 
+test('handleVerifiedRazorpayEvent tracks webhook audit log, upserts subscription, and updates lead status in Supabase even with empty RAM', async () => {
+  const svc = new RegistrationService();
+  const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method || 'GET',
+      body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {},
+    });
+    return new Response(JSON.stringify([{ id: 'row-1' }]), { status: 201 });
+  }) as typeof fetch;
 
+  const sbConfig = {
+    url: 'https://hhmjeywcrvpfkukfrwlh.supabase.co',
+    serviceRoleKey: 'sb_secret_mock_key_1234567890abcdef',
+  };
+
+  const outcome = svc.handleVerifiedRazorpayEvent(
+    {
+      event: 'subscription.charged',
+      created_at: 1_700_100_000,
+      payload: {
+        subscription: {
+          entity: {
+            id: 'sub_PostRestart99',
+            customer_id: 'cust_PostRestart99',
+            plan_id: 'plan_U9cNvrphRIPIek',
+            status: 'active',
+            paid_count: 2,
+            total_count: 120,
+            current_start: 1_700_100_000,
+            current_end: 1_702_692_000,
+            notes: {
+              registration_id: 'GX-RESTART99',
+              full_name: 'Mohd Younis',
+              email: 'younismd93@gmail.com',
+              whatsapp_e164: '+919858960633',
+            },
+          },
+        },
+        payment: {
+          entity: {
+            id: 'pay_PostRestart99',
+            customer_id: 'cust_PostRestart99',
+            amount: 9900,
+            currency: 'INR',
+            method: 'upi',
+            email: 'younismd93@gmail.com',
+          },
+        },
+      },
+    },
+    'test_webhook_secret',
+    'evt_post_restart_99',
+    { config: sbConfig, fetchFn: mockFetch },
+  );
+
+  // Allow microtasks from fire-and-forget Supabase sync to settle
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(outcome.handled, true);
+  assert.equal(outcome.payment_status, 'active');
+
+  const webhookCall = calls.find((c) => c.url.includes('/rest/v1/razorpay_webhook_events'));
+  const subCall = calls.find((c) => c.url.includes('/rest/v1/subscriptions'));
+  const leadCall = calls.find((c) => c.url.includes('/rest/v1/leads?'));
+
+  assert.ok(webhookCall, 'Must log verified Razorpay webhook into razorpay_webhook_events');
+  assert.equal(webhookCall.body.razorpay_event_id, 'evt_post_restart_99');
+  assert.equal(webhookCall.body.event_type, 'subscription.charged');
+  assert.equal(webhookCall.body.signature_verified, true);
+  assert.equal(webhookCall.body.processing_status, 'processed');
+
+  assert.ok(subCall, 'Must upsert live Razorpay subscription state into subscriptions table');
+  assert.equal(subCall.body.razorpay_subscription_id, 'sub_PostRestart99');
+  assert.equal(subCall.body.status, 'active');
+  assert.equal(subCall.body.paid_count, 2);
+
+  assert.ok(leadCall, 'Must update lead_status in leads table on conversion');
+  assert.equal(leadCall.method, 'PATCH');
+  assert.equal(leadCall.body.lead_status, 'converted');
+});
