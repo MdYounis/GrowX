@@ -941,3 +941,119 @@ test('handleVerifiedRazorpayEvent tracks webhook audit log, upserts subscription
   assert.equal(leadCall.method, 'PATCH');
   assert.equal(leadCall.body.lead_status, 'converted');
 });
+
+test('verifyRazorpayPaymentCallbackAsync confirms UPI Autopay when subscription is authenticated and invoice is already paid', async () => {
+  const tokenSecret = 'test_upi_invoice_secret';
+  const svc = new RegistrationService();
+
+  const mockFetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes('/v1/subscriptions/sub_UpiLag001')) {
+      return new Response(
+        JSON.stringify({
+          id: 'sub_UpiLag001',
+          status: 'authenticated',
+          paid_count: 0,
+          customer_id: 'cust_UpiLag001',
+          notes: {
+            registration_id: 'GX-UPILAG01',
+            full_name: 'Sheikh Younis',
+            email: 'younismd93@gmail.com',
+            whatsapp_e164: '+919858960633',
+          },
+        }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('/v1/invoices?subscription_id=sub_UpiLag001')) {
+      return new Response(
+        JSON.stringify({
+          items: [{ status: 'paid', payment_id: 'pay_UpiPaid001' }],
+        }),
+        { status: 200 },
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  }) as typeof fetch;
+
+  const res = await svc.verifyRazorpayPaymentCallbackAsync(
+    {
+      registration_id: 'GX-UPILAG01',
+      razorpay_subscription_id: 'sub_UpiLag001',
+      razorpay_payment_id: 'pay_UpiPaid001',
+      razorpay_signature: '',
+    },
+    {
+      razorpayKeyId: 'rzp_live_k',
+      razorpayKeySecret: 'rzp_live_s',
+      thankYouTokenSecret: tokenSecret,
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.redirect_url?.startsWith('/thank-you?token='));
+
+  const ty = svc.verifyThankYouAccess(res.thank_you_token!, {
+    thankYouTokenSecret: tokenSecret,
+  });
+  assert.equal(ty.verified, true);
+  assert.ok(ty.profile_form_url?.includes('payment_id=pay_UpiPaid001'));
+});
+
+test('checkAndSyncRegistrationStatus reconciles active subscription from Supabase across multi-worker processes', async () => {
+  const tokenSecret = 'test_sb_reconcile_secret';
+  const svc = new RegistrationService();
+  const sbConfig = {
+    url: 'https://demo-project.supabase.co',
+    serviceRoleKey: 'sb_secret_mock_reconcile_key',
+  };
+
+  const mockFetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes('/rest/v1/subscriptions')) {
+      return new Response(
+        JSON.stringify([
+          {
+            razorpay_subscription_id: 'sub_WorkerBActive99',
+            razorpay_customer_id: 'cust_WorkerB99',
+            status: 'active',
+            paid_count: 1,
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  }) as typeof fetch;
+
+  const status = await svc.checkAndSyncRegistrationStatus(
+    {
+      registrationId: 'GX-WORKERB99',
+      subscriptionId: 'sub_WorkerBActive99',
+      fullName: 'Sheikh Younis',
+      email: 'younismd93@gmail.com',
+      whatsapp: '+919858960633',
+      syncWithRazorpay: false,
+    },
+    {
+      thankYouTokenSecret: tokenSecret,
+      supabaseConfig: sbConfig,
+      fetchFn: mockFetch,
+    },
+  );
+
+  assert.equal(status.found, true);
+  assert.equal(status.membership_active, true);
+  assert.equal(status.payment_status, 'active');
+  assert.ok(status.redirect_url?.startsWith('/thank-you?token='));
+
+  const ty = svc.verifyThankYouAccess(status.thank_you_token!, {
+    thankYouTokenSecret: tokenSecret,
+  });
+  assert.equal(ty.verified, true);
+  assert.ok(ty.profile_form_url?.includes('name=Sheikh+Younis'));
+  assert.ok(ty.profile_form_url?.includes('email=younismd93%40gmail.com'));
+});
+

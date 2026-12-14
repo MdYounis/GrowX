@@ -29,6 +29,13 @@ import {
 import { isSafeHttpUrl } from '../utils/safeLinkHelper';
 import { pushPermittedAdEvent } from '../utils/adTracking';
 import {
+  buildStatusPollUrl,
+  clearPendingPayment,
+  isVerifiedThankYouRedirectUrl,
+  retryPaymentCheck,
+  savePendingPayment,
+} from '../utils/pendingPaymentStorage';
+import {
   AccentRaysIcon,
   CheckSpeechBubbleIcon,
   WhatsAppOutlineIcon,
@@ -153,26 +160,20 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
   ): Promise<boolean> => {
     if (redirectedRef.current) return true;
     try {
-      const qs = new URLSearchParams();
-      if (summary.razorpay_checkout?.subscription_id) {
-        qs.set('subscription_id', summary.razorpay_checkout.subscription_id);
-      }
-      if (summary.email) {
-        qs.set('email', summary.email);
-      }
-      if (summary.contact) {
-        qs.set('whatsapp', summary.contact);
-      }
-      if (syncWithRazorpay) {
-        qs.set('sync', '1');
-      }
-      const res = await fetch(
-        `/api/registrations/${encodeURIComponent(summary.registration_id)}/status?${qs.toString()}`,
+      const statusUrl = buildStatusPollUrl(
         {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
+          registration_id: summary.registration_id,
+          subscription_id: summary.razorpay_checkout?.subscription_id ?? null,
+          full_name: summary.full_name,
+          email: summary.email,
+          contact: summary.contact,
         },
+        syncWithRazorpay,
       );
+      const res = await fetch(statusUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
       if (!res.ok) return false;
       const body = (await res.json()) as {
         ok?: boolean;
@@ -182,10 +183,10 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
       if (
         body.ok &&
         body.membership_active &&
-        typeof body.redirect_url === 'string' &&
-        body.redirect_url.startsWith('/thank-you?token=')
+        isVerifiedThankYouRedirectUrl(body.redirect_url)
       ) {
         redirectedRef.current = true;
+        clearPendingPayment();
         window.location.assign(body.redirect_url);
         return true;
       }
@@ -196,6 +197,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
   };
 
   // Automatically poll backend & Razorpay status while user completes UPI / Checkout payment
+  // and immediately re-check the instant a mobile user switches back from PhonePe / GPay / Paytm.
   useEffect(() => {
     if (
       !open ||
@@ -210,7 +212,22 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
     let cancelled = false;
     let pollCount = 0;
-    const MAX_POLLS = 25;
+    const MAX_POLLS = 72; // ~3 minutes at 2.5s intervals
+
+    const runImmediateSync = () => {
+      if (cancelled || redirectedRef.current) return;
+      void checkRegistrationPaymentStatus(submittedRecord, true);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runImmediateSync();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', runImmediateSync);
+    window.addEventListener('pageshow', runImmediateSync);
 
     const timer = window.setInterval(async () => {
       if (cancelled || redirectedRef.current) {
@@ -222,19 +239,22 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
         window.clearInterval(timer);
         return;
       }
-      // Every 2nd poll also reconciles directly with Razorpay API in case webhook is delayed
+      // Sync with Razorpay on poll #1 and every 2nd poll so delayed webhooks never block redirect
       const synced = await checkRegistrationPaymentStatus(
         submittedRecord,
-        pollCount % 2 === 0,
+        pollCount === 1 || pollCount % 2 === 0,
       );
       if (synced) {
         window.clearInterval(timer);
       }
-    }, 3000);
+    }, 2500);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', runImmediateSync);
+      window.removeEventListener('pageshow', runImmediateSync);
     };
   }, [open, submittedRecord]);
 
@@ -468,8 +488,22 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
 
       if (isAlreadyActiveMember) {
         // Never double-charge an existing active GrowX member
+        clearPendingPayment();
         idempotencyKeyRef.current = createIdempotencyKey();
         return;
+      }
+
+      // Persist pending checkout before launching Razorpay so mobile UPI app switches
+      // or tab reloads automatically resume verification and redirect to /thank-you
+      if (summary.razorpay_checkout || safeCheckoutUrl) {
+        savePendingPayment({
+          registration_id: summary.registration_id,
+          subscription_id: summary.razorpay_checkout?.subscription_id ?? null,
+          order_id: summary.razorpay_checkout?.order_id ?? null,
+          full_name: summary.full_name,
+          email: summary.email,
+          contact: summary.contact,
+        });
       }
 
       pushPermittedAdEvent('growx_signup_submitted', {
@@ -633,6 +667,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
           : null;
 
       if (res.ok && body.ok && body.membership_active && safeRedirectUrl) {
+        clearPendingPayment();
         if (body.profile_completed) {
           setSubmittedRecord({
             ...summary,
@@ -674,6 +709,15 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
     const cfg = summary.razorpay_checkout;
     if (!cfg) return;
 
+    savePendingPayment({
+      registration_id: summary.registration_id,
+      subscription_id: cfg.subscription_id ?? null,
+      order_id: cfg.order_id ?? null,
+      full_name: summary.full_name,
+      email: summary.email,
+      contact: summary.contact,
+    });
+
     setPaymentMessage('');
     const loaded = await loadRazorpayCheckoutScript();
     if (!loaded || !window.Razorpay) {
@@ -700,11 +744,17 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
       },
       modal: {
         ondismiss: async () => {
+          if (redirectedRef.current) return;
           setIsVerifyingPayment(true);
-          setPaymentMessage('Checking payment status with Razorpay…');
-          const confirmed = await checkRegistrationPaymentStatus(summary, true);
+          setPaymentMessage('Confirming your payment with Razorpay…');
+          // UPI Autopay webhooks & status transitions often take 2–6s after returning from PhonePe/GPay
+          const confirmed = await retryPaymentCheck(
+            () => checkRegistrationPaymentStatus(summary, true),
+            [600, 1800, 2500, 3000],
+            { shouldAbort: () => redirectedRef.current },
+          );
           setIsVerifyingPayment(false);
-          if (!confirmed) {
+          if (!confirmed && !redirectedRef.current) {
             setPaymentMessage(
               'Payment window closed before completion. If you already paid via UPI, click "Already Paid? Verify & Continue" below, or retry payment.',
             );
@@ -713,7 +763,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
       },
       handler: async (rzResponse: RazorpayHandlerResponse) => {
         setIsVerifyingPayment(true);
-        setPaymentMessage('');
+        setPaymentMessage('Payment received — confirming with Razorpay…');
         try {
           const paymentId = rzResponse.razorpay_payment_id?.trim() || '';
           const subscriptionId = (
@@ -751,25 +801,33 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
           if (
             verifyRes.ok &&
             verifyBody.ok &&
-            typeof verifyBody.redirect_url === 'string' &&
-            verifyBody.redirect_url.startsWith('/thank-you?token=')
+            isVerifiedThankYouRedirectUrl(verifyBody.redirect_url)
           ) {
             redirectedRef.current = true;
+            clearPendingPayment();
             window.location.assign(verifyBody.redirect_url);
             return;
           }
 
-          // Fallback reconciliation against Razorpay API / webhook status before showing an error
-          const reconciled = await checkRegistrationPaymentStatus(summary, true);
-          if (reconciled) return;
+          // Progressive reconciliation against Razorpay API / Supabase webhook status (bridges 2–6s UPI settlement delay)
+          const reconciled = await retryPaymentCheck(
+            () => checkRegistrationPaymentStatus(summary, true),
+            [1000, 2000, 2500, 3000, 3500],
+            { shouldAbort: () => redirectedRef.current },
+          );
+          if (reconciled || redirectedRef.current) return;
 
           setPaymentMessage(
             verifyBody.message ||
               'Payment confirmation is taking a few seconds. Click "Already Paid? Verify & Continue" below.',
           );
         } catch {
-          const reconciled = await checkRegistrationPaymentStatus(summary, true);
-          if (reconciled) return;
+          const reconciled = await retryPaymentCheck(
+            () => checkRegistrationPaymentStatus(summary, true),
+            [1000, 2000, 2500, 3000],
+            { shouldAbort: () => redirectedRef.current },
+          );
+          if (reconciled || redirectedRef.current) return;
           setPaymentMessage(
             'Network error while verifying payment. Please click "Already Paid? Verify & Continue" below.',
           );

@@ -17,6 +17,7 @@ import {
   type MakeScenarioConfig,
 } from './makeAutomationService';
 import {
+  findActiveSubscriptionInSupabase,
   findCompletedFamilyProfileInSupabase,
   insertLeadToSupabase,
   insertPopupFormToSupabase,
@@ -1920,6 +1921,7 @@ export class RegistrationService {
       razorpayKeyId?: string;
       razorpayKeySecret?: string;
       thankYouTokenSecret?: string;
+      supabaseConfig?: SupabaseConfig;
       fetchFn?: typeof fetch;
     },
   ): Promise<{
@@ -2013,6 +2015,34 @@ export class RegistrationService {
             (typeof subJson.paid_count === 'number' && subJson.paid_count >= 1)
           ) {
             rzPaidConfirmed = true;
+          } else if (subJson.status === 'authenticated') {
+            // UPI Autopay first charge can appear as a paid invoice 1–5s before subscription flips to 'active'
+            try {
+              const invRes = await fetchImpl(
+                `https://api.razorpay.com/v1/invoices?subscription_id=${encodeURIComponent(subId)}`,
+                {
+                  method: 'GET',
+                  headers: { Authorization: `Basic ${authHeader}` },
+                  signal: AbortSignal.timeout(8000),
+                },
+              );
+              if (invRes.ok) {
+                const invJson = (await invRes.json()) as {
+                  items?: Array<{ status?: string; payment_id?: string | null }>;
+                };
+                const paidInv = invJson.items?.find(
+                  (inv) => inv.status === 'paid' && Boolean(inv.payment_id),
+                );
+                if (paidInv?.payment_id) {
+                  rzPaidConfirmed = true;
+                  if (!confirmedPayId) {
+                    confirmedPayId = paidInv.payment_id.trim();
+                  }
+                }
+              }
+            } catch {
+              // Fall through to payment check
+            }
           }
         }
       } catch {
@@ -2101,6 +2131,36 @@ export class RegistrationService {
       customerId: confirmedCustomerId || record.razorpay_customer_id,
       thankYouTokenSecret: deps.thankYouTokenSecret,
     });
+
+    if (isSupabaseConfigured(deps.supabaseConfig)) {
+      const nowIso = new Date().toISOString();
+      const activeSubId = confirmedSubId || record.razorpay_subscription_id;
+      if (activeSubId) {
+        void upsertSubscriptionToSupabase(
+          {
+            razorpay_subscription_id: activeSubId,
+            razorpay_customer_id: confirmedCustomerId || record.razorpay_customer_id || null,
+            razorpay_plan_id: process.env.RAZORPAY_PLAN_ID?.trim() || 'plan_growx',
+            short_url: record.checkout_url || null,
+            amount_paise: record.razorpay_plan_amount_paise || 9900,
+            currency: 'INR',
+            status: 'active',
+            paid_count: 1,
+            last_event_at: nowIso,
+            updated_at: nowIso,
+          },
+          { config: deps.supabaseConfig, fetchFn: deps.fetchFn },
+        );
+      }
+      void updateLeadStatusInSupabase(
+        {
+          leadCode: record.lead_code,
+          email: record.data.email,
+          leadStatus: 'converted',
+        },
+        { config: deps.supabaseConfig, fetchFn: deps.fetchFn },
+      );
+    }
 
     return {
       ok: true,
@@ -2564,6 +2624,7 @@ export class RegistrationService {
     params: {
       registrationId?: string;
       subscriptionId?: string;
+      fullName?: string;
       email?: string;
       whatsapp?: string;
       syncWithRazorpay?: boolean;
@@ -2572,6 +2633,7 @@ export class RegistrationService {
       razorpayKeyId?: string;
       razorpayKeySecret?: string;
       thankYouTokenSecret?: string;
+      supabaseConfig?: SupabaseConfig;
       fetchFn?: typeof fetch;
     } = {},
   ): Promise<{
@@ -2623,6 +2685,51 @@ export class RegistrationService {
     }
 
     const subIdToQuery = record?.razorpay_subscription_id || cleanSubId;
+
+    // Fast multi-worker reconciliation: check if a verified Razorpay webhook already activated this subscription in Supabase
+    if (
+      subIdToQuery &&
+      /^sub_[A-Za-z0-9]+$/.test(subIdToQuery) &&
+      isSupabaseConfigured(deps.supabaseConfig)
+    ) {
+      const sbSub = await findActiveSubscriptionInSupabase(
+        { subscriptionId: subIdToQuery },
+        { config: deps.supabaseConfig, fetchFn: deps.fetchFn },
+      );
+      if (sbSub.active) {
+        let targetRecord = record;
+        if (!targetRecord) {
+          targetRecord = this.createFallbackRecordFromExternal({
+            registrationId: effectiveRegId || subIdToQuery,
+            fullName: params.fullName?.trim() || 'GrowX Member',
+            email: hintEmail || '',
+            whatsappRaw: hintWhatsapp || '',
+            studentsInFamily: '1',
+            userType: 'student',
+            subscriptionId: subIdToQuery,
+            customerId: sbSub.razorpay_customer_id || null,
+          });
+        }
+        const welcomeMember = this.activateRecord(targetRecord, {
+          subscriptionId: subIdToQuery,
+          customerId: sbSub.razorpay_customer_id || targetRecord.razorpay_customer_id,
+          thankYouTokenSecret: deps.thankYouTokenSecret,
+        });
+        if (targetRecord.thank_you_token) {
+          return {
+            found: true,
+            registration_id: targetRecord.registration_id,
+            payment_status: 'active',
+            membership_active: true,
+            member_id: targetRecord.member_id,
+            thank_you_token: targetRecord.thank_you_token,
+            redirect_url: `/thank-you?token=${encodeURIComponent(targetRecord.thank_you_token)}`,
+            welcome_member: welcomeMember,
+          };
+        }
+      }
+    }
+
     if (
       params.syncWithRazorpay &&
       deps.razorpayKeyId?.trim() &&
@@ -2636,7 +2743,7 @@ export class RegistrationService {
           subscriptionId: subIdToQuery || undefined,
           email: hintEmail,
           whatsappRaw: hintWhatsapp,
-          fullName: record?.data.full_name,
+          fullName: record?.data.full_name || params.fullName?.trim(),
         },
         deps,
       );

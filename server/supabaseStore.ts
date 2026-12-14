@@ -443,3 +443,65 @@ export async function findCompletedFamilyProfileInSupabase(
   return { completed: false };
 }
 
+/**
+ * Checks the live Supabase `subscriptions` table for a verified active/paid subscription
+ * (written by verified Razorpay webhooks or prior verification). Bridges multi-worker
+ * Node deployments where the Razorpay webhook and browser status poll hit different workers.
+ */
+export async function findActiveSubscriptionInSupabase(
+  params: { subscriptionId?: string },
+  deps?: { config?: SupabaseConfig; fetchFn?: typeof fetch },
+): Promise<{
+  active: boolean;
+  razorpay_subscription_id?: string | null;
+  razorpay_customer_id?: string | null;
+  status?: string | null;
+  paid_count?: number;
+}> {
+  const config = deps?.config ?? getSupabaseConfigFromEnv();
+  if (!isSupabaseConfigured(config)) {
+    return { active: false };
+  }
+
+  const cleanSubId = params.subscriptionId?.trim() || '';
+  if (!cleanSubId || !/^sub_[A-Za-z0-9]+$/.test(cleanSubId)) {
+    return { active: false };
+  }
+
+  const client = createSupabaseAdminClient(config, deps?.fetchFn);
+  if (!client) return { active: false };
+
+  try {
+    const { data } = await client
+      .from('subscriptions')
+      .select('razorpay_subscription_id, razorpay_customer_id, status, paid_count')
+      .eq('razorpay_subscription_id', cleanSubId)
+      .limit(1);
+
+    if (data && data.length > 0) {
+      const row = data[0] as {
+        razorpay_subscription_id?: string | null;
+        razorpay_customer_id?: string | null;
+        status?: string | null;
+        paid_count?: number | null;
+      };
+      const paidCount = typeof row.paid_count === 'number' ? row.paid_count : 0;
+      const isActive = row.status === 'active' || paidCount >= 1;
+      if (isActive) {
+        return {
+          active: true,
+          razorpay_subscription_id: row.razorpay_subscription_id ?? cleanSubId,
+          razorpay_customer_id: row.razorpay_customer_id ?? null,
+          status: row.status ?? 'active',
+          paid_count: paidCount,
+        };
+      }
+    }
+  } catch {
+    // Non-blocking fallback to Razorpay API reconciliation
+  }
+
+  return { active: false };
+}
+
+

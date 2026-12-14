@@ -6,11 +6,18 @@ import {
   GraduationCap,
   Layers,
   Loader2,
+  RefreshCw,
   ShieldAlert,
   Users,
 } from 'lucide-react';
 import { SITE_CONFIG } from '../config/websiteSettings';
 import { pushPermittedAdEvent } from '../utils/adTracking';
+import {
+  buildStatusPollUrl,
+  clearPendingPayment,
+  loadPendingPayment,
+  retryPaymentCheck,
+} from '../utils/pendingPaymentStorage';
 
 interface ThankYouBenefitItem {
   id: 'alerts' | 'resources' | 'giveaways' | 'reminders';
@@ -119,6 +126,8 @@ export const ThankYouPage: React.FC = () => {
     status: 'loading',
   });
   const [studentImgFailed, setStudentImgFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const [hasPendingLookup, setHasPendingLookup] = useState(false);
 
   useEffect(() => {
     document.title = 'Thank You — GrowX by Wavorz Services';
@@ -176,38 +185,64 @@ export const ThankYouPage: React.FC = () => {
           }
         }
 
-        // Reconcile via live Razorpay status check if redirected with registration_id / subscription_id
-        if (!token && (regId || rzSubId)) {
-          const statusQuery = new URLSearchParams({ sync: '1' });
-          if (rzSubId) statusQuery.set('subscription_id', rzSubId);
-          const lookupId = regId || rzSubId;
-          const statusRes = await fetch(
-            `/api/registrations/${encodeURIComponent(lookupId)}/status?${statusQuery.toString()}`,
+        // Reconcile via live Razorpay + Supabase status check (with progressive retries for UPI settlement delay)
+        const storedPending = !token && !previewRequested ? loadPendingPayment() : null;
+        const lookupRegId = regId || storedPending?.registration_id || '';
+        const lookupSubId = rzSubId || storedPending?.subscription_id || '';
+        const canLookup = Boolean(lookupRegId || lookupSubId);
+        if (!cancelled) {
+          setHasPendingLookup(canLookup);
+        }
+
+        if (!token && canLookup) {
+          const statusUrl = buildStatusPollUrl(
             {
-              method: 'GET',
-              headers: { Accept: 'application/json' },
+              registration_id: lookupRegId || lookupSubId,
+              subscription_id: lookupSubId || null,
+              full_name: storedPending?.full_name,
+              email: storedPending?.email,
+              contact: storedPending?.contact,
             },
+            true,
           );
-          if (statusRes.ok) {
-            const stJson = (await statusRes.json()) as {
-              ok?: boolean;
-              membership_active?: boolean;
-              thank_you_token?: string | null;
-            };
-            if (stJson.ok && stJson.membership_active && stJson.thank_you_token) {
-              token = stJson.thank_you_token;
-              window.history.replaceState(
-                {},
-                '',
-                `/thank-you?token=${encodeURIComponent(token)}`,
-              );
-            }
+
+          const reconciledToken = await retryPaymentCheck<string>(
+            async () => {
+              const statusRes = await fetch(statusUrl, {
+                method: 'GET',
+                headers: { Accept: 'application/json' },
+              });
+              if (!statusRes.ok) return null;
+              const stJson = (await statusRes.json()) as {
+                ok?: boolean;
+                membership_active?: boolean;
+                thank_you_token?: string | null;
+              };
+              if (stJson.ok && stJson.membership_active && stJson.thank_you_token) {
+                return stJson.thank_you_token;
+              }
+              return null;
+            },
+            [0, 1800, 2500, 3000, 3500],
+            { shouldAbort: () => cancelled },
+          );
+
+          if (reconciledToken) {
+            token = reconciledToken;
+            window.history.replaceState(
+              {},
+              '',
+              `/thank-you?token=${encodeURIComponent(token)}`,
+            );
           }
         }
 
         if (!token && !previewRequested) {
           if (!cancelled) {
-            setVerification({ status: 'unverified', reason: 'missing_token' });
+            setVerification({
+              status: 'unverified',
+              reason: canLookup ? 'pending_payment' : 'missing_token',
+            });
           }
           return;
         }
@@ -230,6 +265,7 @@ export const ThankYouPage: React.FC = () => {
 
         if (!cancelled) {
           if (res.ok && body.verified === true) {
+            clearPendingPayment();
             const candidatePath =
               typeof body.profile_form_url === 'string' &&
               body.profile_form_url.startsWith('/family-profile')
@@ -262,13 +298,14 @@ export const ThankYouPage: React.FC = () => {
       }
     }
 
+    setVerification({ status: 'loading' });
     verifyPaymentWithBackend();
 
     return () => {
       cancelled = true;
       robotsMeta.remove();
     };
-  }, []);
+  }, [retryCount]);
 
   // Shared radiant soft lavender canvas with sweeping background waves
   const renderBackgroundDecor = () => (
@@ -373,13 +410,29 @@ export const ThankYouPage: React.FC = () => {
                   : 'This confirmation page is only accessible after a verified Razorpay payment. To join GrowX, please complete registration and checkout from the main page.'}
             </p>
 
-            <a
-              href="/"
-              className="growx-gradient-btn mt-7 inline-flex items-center justify-center gap-2 rounded-full px-8 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)]"
-            >
-              <span>Return to GrowX Home</span>
-              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-            </a>
+            <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3 w-full">
+              {hasPendingLookup && (
+                <button
+                  type="button"
+                  onClick={() => setRetryCount((c) => c + 1)}
+                  className="growx-gradient-btn inline-flex items-center justify-center gap-2 rounded-full px-7 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)] cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Re-check Payment Status</span>
+                </button>
+              )}
+              <a
+                href="/"
+                className={
+                  hasPendingLookup
+                    ? 'inline-flex items-center justify-center gap-2 rounded-full border border-[#DDD6FE] bg-[#FAF5FF] hover:bg-[#F3E8FF] px-7 py-3.5 text-sm sm:text-base font-bold text-[#30145C] transition-colors'
+                    : 'growx-gradient-btn inline-flex items-center justify-center gap-2 rounded-full px-8 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)]'
+                }
+              >
+                <span>Return to GrowX Home</span>
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
           </div>
         </div>
       </main>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Loader2, RefreshCw, X } from 'lucide-react';
 import { SITE_CONFIG } from './config/websiteSettings';
 import {
   INITIAL_REGISTRATION_DRAFT,
@@ -20,6 +20,13 @@ import {
 } from './components/PrivacyAndTermsPages';
 import { FamilyProfileFormPage } from './components/StudentProfileForm';
 import { pushPermittedAdEvent } from './utils/adTracking';
+import {
+  buildStatusPollUrl,
+  clearPendingPayment,
+  isVerifiedThankYouRedirectUrl,
+  loadPendingPayment,
+  type PendingPaymentContext,
+} from './utils/pendingPaymentStorage';
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
@@ -200,7 +207,107 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
   const [registrationDraft, setRegistrationDraft] =
     useState<RegistrationFormDraft>(INITIAL_REGISTRATION_DRAFT);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState<PendingPaymentContext | null>(() =>
+    typeof window !== 'undefined' ? loadPendingPayment() : null,
+  );
+  const [isCheckingPending, setIsCheckingPending] = useState(false);
   const triggerElementRef = useRef<HTMLElement | null>(null);
+  const resumeRedirectedRef = useRef(false);
+
+  const checkPendingPaymentStatus = useCallback(
+    async (ctx: PendingPaymentContext): Promise<boolean> => {
+      if (resumeRedirectedRef.current) return true;
+      setIsCheckingPending(true);
+      try {
+        const statusUrl = buildStatusPollUrl(ctx, true);
+        const res = await fetch(statusUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return false;
+        const body = (await res.json()) as {
+          ok?: boolean;
+          membership_active?: boolean;
+          redirect_url?: string | null;
+        };
+        if (
+          body.ok &&
+          body.membership_active &&
+          isVerifiedThankYouRedirectUrl(body.redirect_url)
+        ) {
+          resumeRedirectedRef.current = true;
+          clearPendingPayment();
+          setPendingPayment(null);
+          window.location.assign(body.redirect_url);
+          return true;
+        }
+      } catch {
+        // Ignore transient network errors while polling
+      } finally {
+        setIsCheckingPending(false);
+      }
+      return false;
+    },
+    [],
+  );
+
+  // Global Pending Payment Auto-Resume Watcher:
+  // Catches mobile UPI app-switches (PhonePe / GPay / Paytm) where Chrome reloads or
+  // closes the popup modal before Razorpay's webhook settles, and auto-redirects to /thank-you.
+  useEffect(() => {
+    if (currentPath !== '/') return;
+
+    const refreshFromStorage = () => {
+      const fresh = loadPendingPayment();
+      setPendingPayment(fresh);
+      return fresh;
+    };
+
+    const initial = refreshFromStorage();
+    let cancelled = false;
+    let pollCount = 0;
+    const MAX_POLLS = 30;
+
+    if (initial && !registrationOpen) {
+      void checkPendingPaymentStatus(initial);
+    }
+
+    const handleResumeEvent = () => {
+      if (cancelled || resumeRedirectedRef.current) return;
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      const active = refreshFromStorage();
+      if (active) {
+        void checkPendingPaymentStatus(active);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResumeEvent);
+    window.addEventListener('focus', handleResumeEvent);
+    window.addEventListener('pageshow', handleResumeEvent);
+
+    const timer = window.setInterval(() => {
+      if (cancelled || resumeRedirectedRef.current || registrationOpen) return;
+      const active = loadPendingPayment();
+      if (!active) {
+        setPendingPayment(null);
+        return;
+      }
+      pollCount += 1;
+      if (pollCount > MAX_POLLS) {
+        window.clearInterval(timer);
+        return;
+      }
+      void checkPendingPaymentStatus(active);
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleResumeEvent);
+      window.removeEventListener('focus', handleResumeEvent);
+      window.removeEventListener('pageshow', handleResumeEvent);
+    };
+  }, [currentPath, registrationOpen, checkPendingPaymentStatus]);
 
   const handleJoinClick = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -215,12 +322,23 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
 
   const handleCloseRegistration = useCallback(() => {
     setRegistrationOpen(false);
+    // Sync pending payment banner immediately if user closed popup while UPI payment is settling
+    const fresh = loadPendingPayment();
+    setPendingPayment(fresh);
+    if (fresh) {
+      void checkPendingPaymentStatus(fresh);
+    }
     const trigger = triggerElementRef.current;
     if (trigger && trigger.isConnected) {
       window.setTimeout(() => {
         trigger.focus();
       }, 20);
     }
+  }, [checkPendingPaymentStatus]);
+
+  const handleDismissPendingBanner = useCallback(() => {
+    clearPendingPayment();
+    setPendingPayment(null);
   }, []);
 
   const handleWatchVideoClick = useCallback(() => {
@@ -294,6 +412,53 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
         open={videoOpen}
         onClose={() => setVideoOpen(false)}
       />
+
+      {/* Non-intrusive Auto-Resume Banner when returning from mobile UPI app after checkout */}
+      {currentPath === '/' && pendingPayment && !registrationOpen && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-lg rounded-2xl bg-[#2D1B69] text-white border border-[#A78BFA]/50 shadow-[0_18px_40px_-10px_rgba(45,27,105,0.55)] px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Loader2
+              className={`w-4 h-4 text-[#DDD6FE] shrink-0 ${isCheckingPending ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold leading-snug">
+                Confirming your recent Razorpay payment…
+              </p>
+              <p className="text-[11px] sm:text-xs text-[#EDE9FE]/85 truncate">
+                Paid via UPI? Redirecting to your Thank You page automatically.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void checkPendingPaymentStatus(pendingPayment)}
+              disabled={isCheckingPending}
+              className="inline-flex items-center gap-1 rounded-full bg-[#7C3AED] hover:bg-[#6D28D9] px-3 py-1.5 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isCheckingPending ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Check Now</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissPendingBanner}
+              aria-label="Dismiss payment confirmation check"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

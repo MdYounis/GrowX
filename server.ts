@@ -472,6 +472,7 @@ async function startServer() {
         razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
         thankYouTokenSecret:
           process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+        supabaseConfig: getSupabaseConfigFromEnv(),
       },
     );
 
@@ -598,6 +599,7 @@ async function startServer() {
         razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
         thankYouTokenSecret:
           process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+        supabaseConfig: getSupabaseConfigFromEnv(),
       },
     );
 
@@ -632,6 +634,8 @@ async function startServer() {
         : undefined;
     const emailHint =
       typeof req.query.email === 'string' ? req.query.email.trim() : undefined;
+    const nameHint =
+      typeof req.query.name === 'string' ? req.query.name.trim() : undefined;
     const whatsappHint =
       typeof req.query.whatsapp === 'string'
         ? req.query.whatsapp.trim()
@@ -647,6 +651,7 @@ async function startServer() {
       {
         registrationId,
         subscriptionId,
+        fullName: nameHint,
         email: emailHint,
         whatsapp: whatsappHint,
         syncWithRazorpay,
@@ -656,6 +661,7 @@ async function startServer() {
         razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET,
         thankYouTokenSecret:
           process.env.THANK_YOU_TOKEN_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET,
+        supabaseConfig: getSupabaseConfigFromEnv(),
       },
     );
 
