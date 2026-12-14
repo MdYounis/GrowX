@@ -116,7 +116,7 @@ test('strictly enforces 10-digit Indian mobile numbers (never >10 digits)', () =
 
   assert.equal(isValidIndianPin('182221'), true);
   assert.equal(isValidIndianPin('082221'), false);
-  assert.equal(isValidEmail('support@wavorzservices.com'), true);
+  assert.equal(isValidEmail('team@wavorzservices.com'), true);
   assert.equal(isValidEmail('bad-email'), false);
 });
 

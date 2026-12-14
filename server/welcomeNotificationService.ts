@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import nodemailer from 'nodemailer';
 
 /**
@@ -69,6 +71,13 @@ export interface WelcomeNotificationResult {
   sms: ChannelDeliveryStatus;
 }
 
+export interface EmailInlineAttachment {
+  filename: string;
+  path: string;
+  cid: string;
+  contentDisposition: 'inline';
+}
+
 export interface WelcomeNotificationDeps {
   fetchFn?: typeof fetch;
   sendMailFn?: (options: {
@@ -82,10 +91,100 @@ export interface WelcomeNotificationDeps {
     subject: string;
     text: string;
     html: string;
+    attachments?: EmailInlineAttachment[];
   }) => Promise<void>;
 }
 
 const DEFAULT_PUBLIC_ORIGIN = 'https://wavorzservices.com';
+
+const OFFICIAL_GROWX_LOGO_REL = 'assets/email/growx-logo.png';
+const OFFICIAL_GROWX_LOGO_FALLBACK_REL =
+  'assets/aistudio/file_00000000fd9882118caf087a22cd8e5c_107513d7.png';
+const WELCOME_HERO_STUDENTS_REL = 'assets/email/growx-welcome-students.jpg';
+const WELCOME_ICON_CHECK_REL = 'assets/email/icon-check-circle.png';
+const WELCOME_ICON_WHATSAPP_REL = 'assets/email/icon-whatsapp.png';
+const WELCOME_ICON_BELL_REL = 'assets/email/icon-bell.png';
+const WELCOME_ICON_MAIL_REL = 'assets/email/icon-mail.png';
+
+export type EmailAssetMode = 'public_url' | 'cid' | 'data_uri';
+
+const DATA_URI_CACHE = new Map<string, string>();
+
+function resolveLocalEmailAssetPath(
+  relAssetPath: string,
+  fallbackRelPath?: string,
+): string | null {
+  const relCandidates = fallbackRelPath
+    ? [relAssetPath, fallbackRelPath]
+    : [relAssetPath];
+  for (const rel of relCandidates) {
+    const candidates = [
+      path.resolve(process.cwd(), 'public', rel),
+      path.resolve(process.cwd(), 'dist', rel),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function getAssetMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.webp') return 'image/webp';
+  return 'image/png';
+}
+
+function readAssetAsDataUri(
+  relAssetPath: string,
+  fallbackRelPath?: string,
+): string | null {
+  const diskPath = resolveLocalEmailAssetPath(relAssetPath, fallbackRelPath);
+  if (!diskPath) return null;
+  const cached = DATA_URI_CACHE.get(diskPath);
+  if (cached) return cached;
+  try {
+    const mime = getAssetMimeType(diskPath);
+    const base64 = fs.readFileSync(diskPath).toString('base64');
+    const uri = `data:${mime};base64,${base64}`;
+    DATA_URI_CACHE.set(diskPath, uri);
+    return uri;
+  } catch {
+    return null;
+  }
+}
+
+function buildEmailAssetRef(
+  relAssetPath: string,
+  cid: string,
+  publicOrigin: string,
+  assetMode: EmailAssetMode,
+  attachments: EmailInlineAttachment[],
+  fallbackRelPath?: string,
+): string {
+  if (assetMode === 'cid') {
+    const diskPath = resolveLocalEmailAssetPath(relAssetPath, fallbackRelPath);
+    if (diskPath) {
+      attachments.push({
+        filename: path.basename(diskPath),
+        path: diskPath,
+        cid,
+        contentDisposition: 'inline',
+      });
+      return `cid:${cid}`;
+    }
+  }
+  if (assetMode === 'data_uri') {
+    const dataUri = readAssetAsDataUri(relAssetPath, fallbackRelPath);
+    if (dataUri) {
+      return dataUri;
+    }
+  }
+  return `${publicOrigin}/${relAssetPath}`;
+}
 
 export function escapeHtml(value: string): string {
   return value
@@ -258,13 +357,26 @@ export function buildWelcomeEmailContent(
 /**
  * Builds the automated Welcome Email sent right after a customer completes
  * their Detailed Family & Student Profile Form.
- * Strictly escapes all user-supplied strings and NEVER includes disability or alternate contact data.
+ * - Authentic, clean GrowX purple transactional email format (multipart HTML + structured Plain Text).
+ * - Uses the official GrowX logo, custom Indian students portrait, customer's FULL NAME, and ZERO emojis.
+ * - Strictly escapes all user-supplied strings and NEVER includes disability or alternate contact data.
+ * - Supports inline CID attachments (`cid`) for Gmail/Outlook SMTP delivery and inline base64 (`data_uri`) for live preview.
  */
 export function buildProfileCompletionWelcomeEmailContent(
   details: ProfileCompletionEmailDetails,
   appUrl?: string,
-): { subject: string; text: string; html: string } {
+  options: { useCidAttachments?: boolean; assetMode?: EmailAssetMode } = {},
+): {
+  subject: string;
+  text: string;
+  html: string;
+  attachments: EmailInlineAttachment[];
+} {
   const origin = resolveSafePublicOrigin(appUrl);
+  const assetMode: EmailAssetMode =
+    options.assetMode ?? (options.useCidAttachments === true ? 'cid' : 'public_url');
+  const attachments: EmailInlineAttachment[] = [];
+
   const safeNameText = sanitizeHeaderText(details.full_name || 'Member', 100);
   const safeNameHtml = escapeHtml(safeNameText);
   const cleanedStudents = (details.student_names || [])
@@ -279,86 +391,319 @@ export function buildProfileCompletionWelcomeEmailContent(
     ? sanitizeHeaderText(details.member_id, 80)
     : '';
   const safeMemberIdHtml = escapeHtml(safeMemberIdText);
-  const safeOriginHtml = escapeHtml(origin);
+
+  const logoSrc = escapeHtml(
+    buildEmailAssetRef(
+      OFFICIAL_GROWX_LOGO_REL,
+      'growx-official-logo',
+      origin,
+      assetMode,
+      attachments,
+      OFFICIAL_GROWX_LOGO_FALLBACK_REL,
+    ),
+  );
+  const heroStudentsSrc = escapeHtml(
+    buildEmailAssetRef(
+      WELCOME_HERO_STUDENTS_REL,
+      'growx-welcome-students',
+      origin,
+      assetMode,
+      attachments,
+    ),
+  );
+  const checkIconSrc = escapeHtml(
+    buildEmailAssetRef(
+      WELCOME_ICON_CHECK_REL,
+      'growx-icon-check',
+      origin,
+      assetMode,
+      attachments,
+    ),
+  );
+  const whatsappIconSrc = escapeHtml(
+    buildEmailAssetRef(
+      WELCOME_ICON_WHATSAPP_REL,
+      'growx-icon-whatsapp',
+      origin,
+      assetMode,
+      attachments,
+    ),
+  );
+  const bellIconSrc = escapeHtml(
+    buildEmailAssetRef(
+      WELCOME_ICON_BELL_REL,
+      'growx-icon-bell',
+      origin,
+      assetMode,
+      attachments,
+    ),
+  );
+  const mailIconSrc = escapeHtml(
+    buildEmailAssetRef(
+      WELCOME_ICON_MAIL_REL,
+      'growx-icon-mail',
+      origin,
+      assetMode,
+      attachments,
+    ),
+  );
 
   const subject = sanitizeHeaderText(
-    `Welcome to GrowX, ${safeNameText}! Your Personalised Profile Is Active`,
+    `Welcome to GrowX, ${safeNameText}! Your Family & Student Profile is Complete`,
     160,
   );
 
-  const studentSummaryText =
+  const studentSummaryValueText =
     cleanedStudents.length > 0
-      ? `Students Registered (${studentCount}): ${cleanedStudents.join(', ')}`
-      : `Students Registered: ${studentCount}`;
+      ? `${cleanedStudents.join(', ')} (${studentCount})`
+      : `${studentCount} Student Profile`;
+
+  const studentSummaryValueHtml =
+    cleanedStudents.length > 0
+      ? `${cleanedStudents.map((s) => escapeHtml(s)).join(', ')} (${studentCount})`
+      : `${studentCount} Student Profile`;
 
   const text = [
-    `Namaste ${safeNameText},`,
+    'GrowX by Wavorz Services',
+    '==================================================',
+    'WELCOME TO GROWX!',
+    'Your Family & Student Profile is Complete',
+    '==================================================',
     '',
-    'Welcome to GrowX by Wavorz Services! Aapki Detailed Family & Student Profile successfully complete aur save ho gayi hai.',
-    ...(safeMemberIdText ? [`Member ID: ${safeMemberIdText}`] : []),
-    studentSummaryText,
+    `Hi ${safeNameText},`,
     '',
-    'Ab aapko aur aapki family ke students ko aapki profile, education aur interests ke according personalised scholarships, internships, skill courses aur growth opportunities ke alerts milenge.',
+    'Shukriya! Aapka Family & Student Profile successfully submit ho gaya hai.',
+    'Ab hum aapke education, interests aur goals ke hisaab se relevant opportunities',
+    'ka update aapko directly WhatsApp aur Email par bhejenge.',
     '',
-    'Important Tip: Agar yeh email aapke Spam ya Promotions folder mein aaya ho, toh kripya isse "Not Spam" mark kar dein ya support@wavorzservices.com ko apni contacts list mein save kar lein — taaki future mein GrowX ki saari important notifications seedha aapke Primary Inbox mein aayein.',
+    '--------------------------------------------------',
+    'ACCOUNT SUMMARY',
+    '--------------------------------------------------',
+    ...(safeMemberIdText ? [`Member ID      : ${safeMemberIdText}`] : []),
+    'Profile Status : Active & Complete',
+    `Students Added : ${studentSummaryValueText}`,
     '',
-    `Visit GrowX: ${origin}`,
-    'Need help? Email us at support@wavorzservices.com',
+    '--------------------------------------------------',
+    'WHAT YOU WILL RECEIVE',
+    '--------------------------------------------------',
+    '1. Weekly Updates',
+    '   Har week aapko personalised opportunity updates WhatsApp par milengi.',
     '',
+    '2. Important Alerts',
+    '   Koi important ya time-sensitive opportunity hogi to hum aapko turant inform karenge.',
+    '',
+    '3. Email Notifications',
+    '   Selected updates aur important information aapke email par bhi bheji jayegi.',
+    '',
+    '--------------------------------------------------',
     'Warm regards,',
-    'Team GrowX by Wavorz Services',
+    'Team GrowX',
+    'by Wavorz Services',
+    '',
+    'Inbox Tip: Agar yeh email Spam ya Promotions folder mein aaya ho, toh kripya',
+    'isse "Not Spam" mark kar dein taaki GrowX ki saari updates seedha aapke',
+    'Primary Inbox mein aayein.',
+    '',
+    'Need help? Write to us at team@wavorzservices.com',
   ].join('\n');
-
-  const studentListHtml =
-    cleanedStudents.length > 0
-      ? `<div style="margin-top:6px;"><strong>Students Added (${studentCount}):</strong> ${cleanedStudents.map((s) => escapeHtml(s)).join(', ')}</div>`
-      : `<div style="margin-top:6px;"><strong>Students Added:</strong> ${studentCount}</div>`;
 
   const html = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Welcome to GrowX</title>
+    <meta name="color-scheme" content="light only" />
+    <meta name="supported-color-schemes" content="light only" />
+    <title>${escapeHtml(subject)}</title>
+    <style>
+      @media only screen and (max-width: 580px) {
+        .email-outer { padding: 12px 8px !important; }
+        .email-sheet { border-radius: 12px !important; }
+        .email-pad { padding-left: 18px !important; padding-right: 18px !important; }
+        .hero-col { display: block !important; width: 100% !important; text-align: center !important; padding-left: 0 !important; padding-right: 0 !important; }
+        .hero-img-cell { padding-bottom: 14px !important; }
+        .hero-title { font-size: 26px !important; text-align: center !important; }
+        .hero-badge-table { margin: 0 auto !important; }
+        .feature-col { display: block !important; width: 100% !important; border-right: 0 !important; border-bottom: 1px solid #E5DAFE !important; padding: 14px 12px !important; box-sizing: border-box !important; }
+        .feature-col-last { border-bottom: 0 !important; }
+        .logo-rule { width: 28px !important; }
+      }
+    </style>
   </head>
-  <body style="margin:0;padding:0;background-color:#F5F3FF;font-family:Inter,Arial,Helvetica,sans-serif;color:#1F1638;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F5F3FF;padding:24px 12px;">
+  <body style="margin:0;padding:0;background-color:#F5F3FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,Helvetica,sans-serif;color:#1F1638;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="email-outer" style="background-color:#F5F3FA;padding:20px 10px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #DDD6FE;border-radius:20px;overflow:hidden;">
+          <!-- Standard 600px Transactional Email Container -->
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="email-sheet" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E5DCFA;border-top:4px solid #7C3AED;border-radius:14px;overflow:hidden;">
+
+            <!-- 1. EMAIL LETTERHEAD: OFFICIAL GROWX LOGO -->
             <tr>
-              <td style="background:linear-gradient(135deg,#2D1B69 0%,#6D28D9 60%,#9333EA 100%);padding:28px 24px;text-align:center;color:#FFFFFF;">
-                <div style="font-size:26px;font-weight:800;letter-spacing:-0.02em;">GrowX</div>
-                <div style="font-size:12px;opacity:0.92;margin-top:4px;">by Wavorz Services &bull; Learn &bull; Apply &bull; Earn &bull; Grow</div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:28px 24px;">
-                <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#2D1B69;">Welcome to GrowX, ${safeNameHtml}!</h1>
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#3B2F5C;">
-                  Aapki <strong>GrowX Membership</strong> aur <strong>Detailed Family &amp; Student Profile</strong> dono successfully active ho gayi hain.
-                </p>
-                <div style="background-color:#F5F3FF;border:1px solid #DDD6FE;border-radius:14px;padding:16px 18px;margin:0 0 20px;font-size:14px;line-height:1.6;color:#2D1B69;">
-                  ${safeMemberIdHtml ? `<div><strong>Member ID:</strong> <span style="font-family:monospace;">${safeMemberIdHtml}</span></div>` : ''}
-                  ${studentListHtml}
-                </div>
-                <p style="margin:0 0 18px;font-size:14.5px;line-height:1.65;color:#3B2F5C;">
-                  Ab aapko aapki profile aur interests ke according <strong>personalised scholarships, skill courses, internships, aur growth opportunities</strong> ki timely notifications milengi.
-                </p>
-                <div style="background-color:#FAF5FF;border-left:4px solid #6D28D9;border-radius:10px;padding:14px 16px;margin:0 0 22px;font-size:13.5px;line-height:1.6;color:#2D1B69;">
-                  <strong>Quick Tip for Future Alerts:</strong> Agar yeh email aapko Spam ya Promotions mein mila ho, toh kripya isse <strong>&ldquo;Not Spam&rdquo;</strong> mark karein taaki GrowX ki saari future updates seedha aapke Primary Inbox mein aayein.
-                </div>
-                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:22px auto 12px;">
+              <td align="center" class="email-pad" style="padding:22px 28px 14px;background-color:#FFFFFF;border-bottom:1px solid #F1EBFF;">
+                <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto;">
                   <tr>
-                    <td align="center" style="border-radius:999px;background-color:#6D28D9;">
-                      <a href="${safeOriginHtml}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 28px;font-size:14.5px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:999px;">
-                        Explore GrowX &rarr;
-                      </a>
+                    <td valign="middle" style="padding-right:14px;">
+                      <div class="logo-rule" style="width:52px;height:1.5px;background-color:#A855F7;line-height:1px;font-size:1px;">&nbsp;</div>
+                    </td>
+                    <td valign="middle" align="center">
+                      <img src="${logoSrc}" alt="GrowX by Wavorz Services" width="168" height="56" style="display:block;width:168px;max-width:168px;height:auto;border:0;outline:none;text-decoration:none;margin:0 auto;" />
+                    </td>
+                    <td valign="middle" style="padding-left:14px;">
+                      <div class="logo-rule" style="width:52px;height:1.5px;background-color:#A855F7;line-height:1px;font-size:1px;">&nbsp;</div>
                     </td>
                   </tr>
                 </table>
-                <p style="margin:18px 0 0;font-size:12.5px;line-height:1.6;color:#5B4E80;text-align:center;">
-                  Need help? Write to us at <a href="mailto:support@wavorzservices.com" style="color:#6D28D9;font-weight:600;text-decoration:none;">support@wavorzservices.com</a>
+              </td>
+            </tr>
+
+            <!-- 2. COMPACT WELCOME HEADER WITH RELEVANT STUDENTS PHOTO (NO EMOJIS) -->
+            <tr>
+              <td class="email-pad" style="padding:20px 28px 16px;background-color:#FFFFFF;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td width="42%" valign="middle" align="center" class="hero-col hero-img-cell" style="padding-right:16px;">
+                      <img src="${heroStudentsSrc}" alt="GrowX student giving thumbs up" width="206" height="186" style="display:block;width:206px;max-width:100%;height:auto;border:0;border-radius:12px;margin:0 auto;" />
+                    </td>
+                    <td width="58%" valign="middle" align="left" class="hero-col" style="padding-left:4px;">
+                      <div style="font-size:11px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#7C3AED;margin-bottom:6px;">
+                        Profile Confirmation
+                      </div>
+                      <h1 class="hero-title" style="margin:0 0 12px;font-size:30px;line-height:1.15;font-weight:800;letter-spacing:-0.02em;color:#2D1B69;">
+                        Welcome to <span style="color:#7C3AED;">GrowX!</span>
+                      </h1>
+                      <table role="presentation" cellspacing="0" cellpadding="0" class="hero-badge-table" style="background-color:#F5F0FF;border:1px solid #E2D4FE;border-radius:10px;">
+                        <tr>
+                          <td valign="middle" style="padding:8px 8px 8px 12px;">
+                            <img src="${checkIconSrc}" alt="Verified" width="26" height="26" style="display:block;width:26px;height:26px;border:0;" />
+                          </td>
+                          <td valign="middle" style="padding:8px 14px 8px 2px;text-align:left;">
+                            <div style="font-size:13.5px;line-height:1.3;font-weight:700;color:#2D1B69;">
+                              Your Family &amp; Student<br />Profile is Complete
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- 3. PERSONALIZED EMAIL BODY (CUSTOMER FULL NAME + CLEAR TEXT) -->
+            <tr>
+              <td class="email-pad" style="padding:4px 28px 18px;text-align:left;background-color:#FFFFFF;">
+                <p style="margin:0 0 10px;font-size:18px;line-height:1.35;font-weight:800;color:#6D28D9;">
+                  Hi ${safeNameHtml},
+                </p>
+                <p style="margin:0;font-size:15px;line-height:1.65;color:#2A1F47;">
+                  <strong style="color:#1F1638;">Shukriya!</strong> Aapka Family &amp; Student Profile successfully submit ho gaya hai. Ab hum aapke education, interests aur goals ke hisaab se relevant opportunities ka update aapko directly <strong style="color:#6D28D9;">WhatsApp aur Email</strong> par bhejenge.
+                </p>
+              </td>
+            </tr>
+
+            <!-- 4. STRUCTURED ACCOUNT SUMMARY BLOCK -->
+            <tr>
+              <td class="email-pad" style="padding:0 28px 18px;background-color:#FFFFFF;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FAF8FF;border:1px solid #EAE0FF;border-radius:10px;">
+                  <tr>
+                    <td style="padding:12px 16px;">
+                      <div style="font-size:11px;line-height:1.3;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#6D28D9;margin-bottom:8px;">
+                        Account Summary
+                      </div>
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;line-height:1.5;color:#2A1F47;">
+                        ${
+                          safeMemberIdHtml
+                            ? `<tr>
+                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Member ID</td>
+                          <td style="padding:2px 0;color:#1F1638;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">${safeMemberIdHtml}</td>
+                        </tr>`
+                            : ''
+                        }
+                        <tr>
+                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Profile Status</td>
+                          <td style="padding:2px 0;color:#6D28D9;font-weight:700;">Active &amp; Complete</td>
+                        </tr>
+                        <tr>
+                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Students Added</td>
+                          <td style="padding:2px 0;color:#1F1638;font-weight:600;">${studentSummaryValueHtml}</td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- 5. WHAT YOU WILL RECEIVE (3 CLEAN STRUCTURED COLUMNS) -->
+            <tr>
+              <td class="email-pad" style="padding:0 28px 22px;background-color:#FFFFFF;">
+                <div style="font-size:11.5px;line-height:1.3;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#6D28D9;margin-bottom:10px;">
+                  What You Will Receive
+                </div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F7F3FF;border:1px solid #E8DDFF;border-radius:12px;">
+                  <tr>
+                    <td width="33.33%" valign="top" align="center" class="feature-col" style="padding:18px 12px;border-right:1px solid #E5DAFE;text-align:center;">
+                      <img src="${whatsappIconSrc}" alt="Weekly Updates" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
+                        Weekly Updates
+                      </div>
+                      <div style="font-size:12.5px;line-height:1.45;color:#362856;">
+                        Har week aapko personalised opportunity updates WhatsApp par milengi.
+                      </div>
+                    </td>
+                    <td width="33.33%" valign="top" align="center" class="feature-col" style="padding:18px 12px;border-right:1px solid #E5DAFE;text-align:center;">
+                      <img src="${bellIconSrc}" alt="Important Alerts" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
+                        Important Alerts
+                      </div>
+                      <div style="font-size:12.5px;line-height:1.45;color:#362856;">
+                        Koi important ya time-sensitive opportunity hogi to hum aapko turant inform karenge.
+                      </div>
+                    </td>
+                    <td width="33.33%" valign="top" align="center" class="feature-col feature-col-last" style="padding:18px 12px;text-align:center;">
+                      <img src="${mailIconSrc}" alt="Email Notifications" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
+                        Email Notifications
+                      </div>
+                      <div style="font-size:12.5px;line-height:1.45;color:#362856;">
+                        Selected updates aur important information aapke email par bhi bheji jayegi.
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- 6. EMAIL SIGNATURE WITH GROWX PURPLE ACCENT BAR -->
+            <tr>
+              <td class="email-pad" style="padding:2px 28px 24px;text-align:left;background-color:#FFFFFF;">
+                <table role="presentation" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td width="4" style="width:4px;background-color:#7C3AED;border-radius:4px;font-size:1px;line-height:1px;">&nbsp;</td>
+                    <td style="padding-left:12px;">
+                      <div style="font-size:14px;line-height:1.35;color:#362856;font-weight:500;">
+                        Warm regards,
+                      </div>
+                      <div style="font-size:18px;line-height:1.25;color:#2D1B69;font-weight:800;margin-top:2px;">
+                        Team GrowX
+                      </div>
+                      <div style="font-size:13px;line-height:1.35;color:#5E4E84;font-weight:600;margin-top:1px;">
+                        by Wavorz Services
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- 7. STANDARD TRANSACTIONAL EMAIL FOOTER -->
+            <tr>
+              <td class="email-pad" style="padding:16px 28px;background-color:#FAF8FF;border-top:1px solid #EDE6FF;text-align:left;">
+                <p style="margin:0 0 6px;font-size:12px;line-height:1.55;color:#5E4E84;">
+                  <strong style="color:#2D1B69;">Inbox Tip:</strong> Agar yeh email Spam ya Promotions folder mein aaya ho, toh kripya <strong>&ldquo;Not Spam&rdquo;</strong> mark karein taaki GrowX ki saari future updates seedha aapke Primary Inbox mein aayein.
+                </p>
+                <p style="margin:0;font-size:12px;line-height:1.5;color:#6B5E8A;">
+                  Need help? Email us at <a href="mailto:team@wavorzservices.com" style="color:#6D28D9;font-weight:700;text-decoration:none;">team@wavorzservices.com</a> &nbsp;&bull;&nbsp; GrowX by Wavorz Services
                 </p>
               </td>
             </tr>
@@ -369,7 +714,234 @@ export function buildProfileCompletionWelcomeEmailContent(
   </body>
 </html>`;
 
-  return { subject, text, html };
+  return { subject, text, html, attachments };
+}
+
+/**
+ * Wraps the real Welcome Email inside a realistic Inbox preview shell (From/To/Subject +
+ * Branded HTML vs Plain Text toggle) with all 6 images embedded as inline base64 data URIs
+ * so preview links work 100% reliably on mobile Chrome, Android WebViews, and HTTPS proxies.
+ */
+export function renderWelcomeEmailInboxPreviewHtml(
+  details: ProfileCompletionEmailDetails,
+  appUrl?: string,
+): string {
+  const email = buildProfileCompletionWelcomeEmailContent(details, appUrl, {
+    assetMode: 'data_uri',
+  });
+  const bodyMatch = email.html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const styleMatch = email.html.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+  const innerEmailBody = bodyMatch ? bodyMatch[1] : email.html;
+  const emailMediaCss = styleMatch ? styleMatch[1] : '';
+  const safeTo = escapeHtml(
+    sanitizeHeaderText(details.email || 'younismd93@gmail.com', 160),
+  );
+  const safeSubject = escapeHtml(email.subject);
+  const safePlainText = escapeHtml(email.text);
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Inbox Preview &mdash; ${safeSubject}</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: #ECE7F6;
+        color: #1F1638;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, Helvetica, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .inbox-shell {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 16px 12px 32px;
+      }
+      .inbox-topbar {
+        background-color: #2D1B69;
+        color: #FFFFFF;
+        border-radius: 14px 14px 0 0;
+        padding: 14px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .inbox-topbar-title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .inbox-topbar-sub {
+        font-size: 11.5px;
+        color: #DDD6FE;
+        margin-top: 2px;
+      }
+      .inbox-tabs {
+        display: inline-flex;
+        background-color: rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 3px;
+        gap: 4px;
+      }
+      .inbox-tab-btn {
+        border: 0;
+        background: transparent;
+        color: #EDE9FE;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 700;
+        padding: 7px 12px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease;
+      }
+      .inbox-tab-btn[aria-selected="true"] {
+        background-color: #FFFFFF;
+        color: #2D1B69;
+      }
+      .inbox-meta {
+        background-color: #FFFFFF;
+        border-left: 1px solid #DFD5F5;
+        border-right: 1px solid #DFD5F5;
+        border-bottom: 1px solid #EAE2FA;
+        padding: 16px 18px;
+      }
+      .inbox-subject {
+        margin: 0 0 10px;
+        font-size: 17px;
+        line-height: 1.35;
+        font-weight: 800;
+        color: #1F1638;
+      }
+      .inbox-meta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #4C3D70;
+        margin-top: 3px;
+      }
+      .inbox-meta-label {
+        width: 58px;
+        font-weight: 700;
+        color: #6D28D9;
+        flex-shrink: 0;
+      }
+      .inbox-meta-val {
+        color: #1F1638;
+        word-break: break-word;
+      }
+      .inbox-pane {
+        background-color: #F5F3FA;
+        border: 1px solid #DFD5F5;
+        border-top: 0;
+        border-radius: 0 0 14px 14px;
+        overflow: hidden;
+      }
+      .inbox-plain-wrap {
+        padding: 20px;
+        background-color: #FFFFFF;
+      }
+      .inbox-plain-note {
+        font-size: 12px;
+        color: #5E4E84;
+        background-color: #FAF8FF;
+        border: 1px solid #E8DDFF;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 14px;
+      }
+      .inbox-plain-pre {
+        margin: 0;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 13px;
+        line-height: 1.6;
+        color: #1F1638;
+        background-color: #FAF9FD;
+        border: 1px solid #EAE2FA;
+        border-radius: 10px;
+        padding: 16px;
+      }
+      .inbox-hidden { display: none !important; }
+      @media only screen and (max-width: 580px) {
+        .inbox-shell { padding: 8px 6px 24px; }
+        .inbox-topbar { padding: 12px 14px; }
+        .inbox-meta { padding: 14px; }
+        .inbox-subject { font-size: 15.5px; }
+        .inbox-plain-wrap { padding: 14px; }
+      }
+      ${emailMediaCss}
+    </style>
+  </head>
+  <body>
+    <main class="inbox-shell">
+      <header class="inbox-topbar">
+        <div>
+          <div class="inbox-topbar-title">GrowX Automated Welcome Email Preview</div>
+          <div class="inbox-topbar-sub">Real Multipart Email (HTML + Plain Text + Embedded Images)</div>
+        </div>
+        <div class="inbox-tabs" role="tablist" aria-label="Email format view">
+          <button type="button" id="tab-html" class="inbox-tab-btn" role="tab" aria-selected="true" aria-controls="panel-html">Branded Email</button>
+          <button type="button" id="tab-text" class="inbox-tab-btn" role="tab" aria-selected="false" aria-controls="panel-text">Plain Text</button>
+        </div>
+      </header>
+
+      <section class="inbox-meta" aria-label="Email message headers">
+        <h2 class="inbox-subject">${safeSubject}</h2>
+        <div class="inbox-meta-row">
+          <span class="inbox-meta-label">From:</span>
+          <span class="inbox-meta-val">GrowX by Wavorz Services &lt;team@wavorzservices.com&gt;</span>
+        </div>
+        <div class="inbox-meta-row">
+          <span class="inbox-meta-label">To:</span>
+          <span class="inbox-meta-val">${safeTo}</span>
+        </div>
+        <div class="inbox-meta-row">
+          <span class="inbox-meta-label">Delivery:</span>
+          <span class="inbox-meta-val">Hostinger SMTP (TLS 465) &bull; Inline CID Images (zero broken links in Gmail/Outlook)</span>
+        </div>
+      </section>
+
+      <section class="inbox-pane">
+        <div id="panel-html" role="tabpanel" aria-labelledby="tab-html">
+          ${innerEmailBody}
+        </div>
+        <div id="panel-text" class="inbox-plain-wrap inbox-hidden" role="tabpanel" aria-labelledby="tab-text">
+          <div class="inbox-plain-note">
+            Yeh exact <strong>Plain Text</strong> email version har customer ke email ke saath automatically bheji jaati hai (multipart/alternative format), taaki har email app aur smartwatch/notification preview mein clean text dikhe.
+          </div>
+          <pre class="inbox-plain-pre">${safePlainText}</pre>
+        </div>
+      </section>
+    </main>
+    <script>
+      (function () {
+        var tabHtml = document.getElementById('tab-html');
+        var tabText = document.getElementById('tab-text');
+        var panelHtml = document.getElementById('panel-html');
+        var panelText = document.getElementById('panel-text');
+        if (!tabHtml || !tabText || !panelHtml || !panelText) return;
+        function activate(mode) {
+          var isHtml = mode === 'html';
+          tabHtml.setAttribute('aria-selected', isHtml ? 'true' : 'false');
+          tabText.setAttribute('aria-selected', isHtml ? 'false' : 'true');
+          panelHtml.classList.toggle('inbox-hidden', !isHtml);
+          panelText.classList.toggle('inbox-hidden', isHtml);
+        }
+        tabHtml.addEventListener('click', function () { activate('html'); });
+        tabText.addEventListener('click', function () { activate('text'); });
+      })();
+    </script>
+  </body>
+</html>`;
 }
 
 /**
@@ -448,6 +1020,7 @@ async function defaultSendMail(options: {
   subject: string;
   text: string;
   html: string;
+  attachments?: EmailInlineAttachment[];
 }): Promise<void> {
   const transporter = nodemailer.createTransport({
     host: options.host,
@@ -468,6 +1041,7 @@ async function defaultSendMail(options: {
     subject: options.subject,
     text: options.text,
     html: options.html,
+    attachments: options.attachments,
   });
 }
 
@@ -651,10 +1225,10 @@ export async function sendProfileCompletionWelcomeEmail(
   const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
 
   try {
-    const { subject, text, html } = buildProfileCompletionWelcomeEmailContent(
-      details,
-      config.appUrl,
-    );
+    const { subject, text, html, attachments } =
+      buildProfileCompletionWelcomeEmailContent(details, config.appUrl, {
+        useCidAttachments: true,
+      });
     await sendMailImpl({
       host: smtpHost,
       port,
@@ -666,6 +1240,7 @@ export async function sendProfileCompletionWelcomeEmail(
       subject,
       text,
       html,
+      attachments,
     });
     return 'sent';
   } catch (err) {

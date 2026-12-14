@@ -663,10 +663,10 @@ export const FamilyProfileFormPage: React.FC = () => {
                 <p className="pt-1 text-xs sm:text-sm text-[#2D1B69]/75">
                   Need help? Email us at{' '}
                   <a
-                    href="mailto:support@wavorzservices.com"
+                    href="mailto:team@wavorzservices.com"
                     className="font-semibold text-[#6D28D9] hover:underline"
                   >
-                    support@wavorzservices.com
+                    team@wavorzservices.com
                   </a>
                 </p>
               </section>
@@ -1703,10 +1703,10 @@ export const FamilyProfileFormPage: React.FC = () => {
           <p>
             Need help? Contact us at{' '}
             <a
-              href="mailto:support@wavorzservices.com"
+              href="mailto:team@wavorzservices.com"
               className="font-semibold text-[#6D28D9] hover:underline"
             >
-              support@wavorzservices.com
+              team@wavorzservices.com
             </a>
           </p>
         </footer>

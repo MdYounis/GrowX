@@ -5,6 +5,7 @@ import {
   buildWelcomeEmailContent,
   buildWelcomeProfileUrl,
   normalizeWhatsAppDigits,
+  renderWelcomeEmailInboxPreviewHtml,
   sendProfileCompletionWelcomeEmail,
   sendWelcomeNotifications,
   type WelcomeMemberDetails,
@@ -65,7 +66,7 @@ test('Email and SMS remain strictly DISABLED by default even when SMTP vars exis
     sampleMember,
     {
       smtpHost: 'smtp.hostinger.com',
-      smtpUser: 'support@wavorzservices.com',
+      smtpUser: 'team@wavorzservices.com',
       smtpPass: 'secret',
     },
     {
@@ -204,7 +205,7 @@ test('RegistrationService deduplicates welcome dispatch across callback + webhoo
   assert.equal(freshService.claimWelcomeDispatch(afterRestart.welcome_member!), false);
 });
 
-test('buildProfileCompletionWelcomeEmailContent sanitizes headers, escapes HTML, and includes Not-Spam inbox guidance', () => {
+test('buildProfileCompletionWelcomeEmailContent sanitizes headers, escapes HTML, uses official logo + full name + zero emojis, and includes Not-Spam inbox guidance', () => {
   const email = buildProfileCompletionWelcomeEmailContent(
     {
       full_name: 'Mohd <script>alert(1)</script> Younis\r\nBcc: bad@evil.com',
@@ -220,11 +221,70 @@ test('buildProfileCompletionWelcomeEmailContent sanitizes headers, escapes HTML,
   assert.equal(email.subject.includes('\r'), false);
   assert.equal(email.subject.includes('\n'), false);
   assert.equal(email.html.includes('<script>'), false);
-  assert.ok(email.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.equal(email.html.includes('🎉'), false);
+  assert.ok(email.html.includes('Hi Mohd &lt;script&gt;alert(1)&lt;/script&gt; Younis Bcc: bad@evil.com,'));
+  assert.ok(email.html.includes('assets/email/growx-logo.png'));
+  assert.ok(email.html.includes('growx-welcome-students.jpg'));
+  assert.ok(email.html.includes('Weekly Updates'));
+  assert.ok(email.html.includes('Important Alerts'));
+  assert.ok(email.html.includes('Email Notifications'));
   assert.ok(email.html.includes('Ayaan &lt;b&gt;Khan&lt;/b&gt;'));
   assert.ok(email.html.includes('GRX-MEM-00001'));
   assert.ok(email.html.includes('Not Spam'));
   assert.ok(email.text.includes('Not Spam'));
+  assert.ok(email.text.includes('ACCOUNT SUMMARY'));
+  assert.ok(email.text.includes('WHAT YOU WILL RECEIVE'));
+
+  // CID mode attaches all 6 inline assets cleanly for Gmail/Outlook compatibility
+  const cidEmail = buildProfileCompletionWelcomeEmailContent(
+    {
+      full_name: 'Mohd Younis',
+      email: 'younismd93@gmail.com',
+      member_id: 'GRX-MEM-00001',
+      student_count: 1,
+    },
+    'https://wavorzservices.com',
+    { useCidAttachments: true },
+  );
+  assert.equal(cidEmail.attachments.length, 6);
+  assert.ok(cidEmail.html.includes('cid:growx-official-logo'));
+  assert.ok(cidEmail.html.includes('cid:growx-welcome-students'));
+  assert.ok(cidEmail.html.includes('Hi Mohd Younis,'));
+
+  // data_uri mode embeds all 6 images inline as base64 data URIs with zero external http/https img URLs
+  const dataUriEmail = buildProfileCompletionWelcomeEmailContent(
+    {
+      full_name: 'Mohd Younis',
+      email: 'younismd93@gmail.com',
+      member_id: 'GRX-MEM-00001',
+      student_count: 1,
+    },
+    'https://wavorzservices.com',
+    { assetMode: 'data_uri' },
+  );
+  const imgSrcMatches = [...dataUriEmail.html.matchAll(/<img[^>]+src="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  assert.equal(imgSrcMatches.length, 6);
+  for (const src of imgSrcMatches) {
+    assert.ok(
+      src.startsWith('data:image/png;base64,') || src.startsWith('data:image/jpeg;base64,'),
+      `Expected inline data URI image, got: ${src.slice(0, 48)}`,
+    );
+  }
+
+  // Inbox preview wraps both HTML email (with data URIs) and Plain Text toggle cleanly
+  const previewHtml = renderWelcomeEmailInboxPreviewHtml({
+    full_name: 'Mohd Younis',
+    email: 'younismd93@gmail.com',
+    member_id: 'GRX-MEM-00001',
+    student_count: 1,
+  });
+  assert.ok(previewHtml.includes('team@wavorzservices.com'));
+  assert.ok(previewHtml.includes('Branded Email'));
+  assert.ok(previewHtml.includes('Plain Text'));
+  assert.equal(previewHtml.includes('http://localhost'), false);
+  assert.equal(previewHtml.includes('🎉'), false);
 });
 
 test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP config, sends on enabled SMTP, and handles failures safely', async () => {
@@ -241,7 +301,7 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
   const disabledStatus = await sendProfileCompletionWelcomeEmail(details, {
     emailEnabled: false,
     smtpHost: 'smtp.hostinger.com',
-    smtpUser: 'support@wavorzservices.com',
+    smtpUser: 'team@wavorzservices.com',
     smtpPass: 'secret',
   });
   assert.equal(disabledStatus, 'disabled');
@@ -260,7 +320,7 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
     {
       emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
-      smtpUser: 'support@wavorzservices.com',
+      smtpUser: 'team@wavorzservices.com',
       smtpPass: 'secret',
     },
   );
@@ -277,9 +337,9 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
       emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
       smtpPort: 465,
-      smtpUser: 'support@wavorzservices.com',
+      smtpUser: 'team@wavorzservices.com',
       smtpPass: 'app-pass',
-      emailFrom: 'GrowX by Wavorz Services <support@wavorzservices.com>',
+      emailFrom: 'GrowX by Wavorz Services <team@wavorzservices.com>',
     },
     {
       sendMailFn: async (opts) => {
@@ -301,7 +361,7 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
       emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
       smtpPort: 465,
-      smtpUser: 'support@wavorzservices.com',
+      smtpUser: 'team@wavorzservices.com',
       smtpPass: 'bad-pass',
     },
     {

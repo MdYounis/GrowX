@@ -30,7 +30,10 @@ import {
   type FamilyProfileSubmissionInput,
 } from './server/studentProfileFormBackend';
 import {
+  buildProfileCompletionWelcomeEmailContent,
   getWelcomeNotificationConfigFromEnv,
+  renderWelcomeEmailInboxPreviewHtml,
+  sendProfileCompletionWelcomeEmail,
   sendWelcomeNotifications,
 } from './server/welcomeNotificationService';
 import {
@@ -765,6 +768,88 @@ async function startServer() {
     }
 
     res.status(200).json({ ok: true, ...result });
+  });
+
+  // Development-only visual preview of the Profile Completion Welcome Email
+  // Uses inline base64 data URIs so all 6 assets render reliably on mobile Chrome/WebView and HTTPS proxies
+  if (!IS_PROD) {
+    app.get('/api/email/welcome-preview', (req, res) => {
+      const fullName =
+        typeof req.query.name === 'string' && req.query.name.trim()
+          ? req.query.name.trim()
+          : 'Mohd Younis';
+      const toEmail =
+        typeof req.query.email === 'string' && req.query.email.trim()
+          ? req.query.email.trim()
+          : 'younismd93@gmail.com';
+      const details = {
+        full_name: fullName,
+        email: toEmail,
+        member_id: 'GRX-MEM-00001',
+        student_count: 1,
+      };
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      if (req.query.raw === '1') {
+        const email = buildProfileCompletionWelcomeEmailContent(details, undefined, {
+          assetMode: 'data_uri',
+        });
+        res.type('text/html').send(email.html);
+        return;
+      }
+      res.type('text/html').send(renderWelcomeEmailInboxPreviewHtml(details));
+    });
+  }
+
+  // Admin-authenticated live Welcome Email test endpoint (never pollutes Supabase)
+  app.post('/api/email/test-welcome', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({ ok: false, message: 'Too many requests.' });
+      return;
+    }
+
+    const expectedSecret =
+      process.env.GROWX_ADMIN_CRON_SECRET?.trim() ||
+      process.env.THANK_YOU_TOKEN_SECRET?.trim() ||
+      '';
+    const providedSecret = req.header('x-growx-admin-secret')?.trim() || '';
+    if (!expectedSecret || !timingSafeSecretMatch(expectedSecret, providedSecret)) {
+      res.status(401).json({ ok: false, message: 'Unauthorized' });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const toEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    const fullName =
+      typeof body.full_name === 'string' && body.full_name.trim()
+        ? body.full_name.trim()
+        : 'Mohd Younis';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+      res.status(400).json({ ok: false, message: 'Valid email address is required.' });
+      return;
+    }
+
+    const status = await sendProfileCompletionWelcomeEmail(
+      {
+        full_name: fullName,
+        email: toEmail,
+        member_id:
+          typeof body.member_id === 'string' && body.member_id.trim()
+            ? body.member_id.trim()
+            : 'GRX-MEM-TEST01',
+        student_count: 1,
+      },
+      getWelcomeNotificationConfigFromEnv(),
+    );
+
+    res.status(status === 'sent' ? 200 : 500).json({
+      ok: status === 'sent',
+      status,
+      to: toEmail,
+    });
   });
 
   app.all('/api/*', (_req, res) => {
