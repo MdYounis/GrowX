@@ -415,7 +415,7 @@ export const ThankYouPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRetryCount((c) => c + 1)}
-                  className="growx-gradient-btn inline-flex items-center justify-center gap-2 rounded-full px-7 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)] cursor-pointer"
+                  className="growx-gradient-btn growx-wave-btn inline-flex items-center justify-center gap-2 rounded-full px-7 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)] cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Re-check Payment Status</span>
@@ -426,7 +426,7 @@ export const ThankYouPage: React.FC = () => {
                 className={
                   hasPendingLookup
                     ? 'inline-flex items-center justify-center gap-2 rounded-full border border-[#DDD6FE] bg-[#FAF5FF] hover:bg-[#F3E8FF] px-7 py-3.5 text-sm sm:text-base font-bold text-[#30145C] transition-colors'
-                    : 'growx-gradient-btn inline-flex items-center justify-center gap-2 rounded-full px-8 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)]'
+                    : 'growx-gradient-btn growx-wave-btn inline-flex items-center justify-center gap-2 rounded-full px-8 py-3.5 text-sm sm:text-base font-bold text-white shadow-[0_12px_28px_-8px_rgba(109,40,217,0.48)]'
                 }
               >
                 <span>Return to GrowX Home</span>
@@ -569,7 +569,7 @@ export const ThankYouPage: React.FC = () => {
         <div className="mt-4 sm:mt-7 w-full flex flex-col items-center">
           <a
             href={resolvedProfileFormUrl}
-            className="inline-flex items-center justify-center gap-2 sm:gap-3 rounded-full bg-gradient-to-b from-[#9B48F6] via-[#7525E0] to-[#5112B2] hover:brightness-105 active:scale-[0.99] transition-all px-6 sm:px-11 py-2.5 sm:py-3.5 min-h-[46px] sm:min-h-[58px] sm:min-w-[420px] text-[15px] sm:text-[1.3rem] font-bold text-white whitespace-nowrap shadow-[0_12px_26px_-6px_rgba(96,32,184,0.52),inset_0_1px_1px_rgba(255,255,255,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+            className="growx-wave-btn inline-flex items-center justify-center gap-2 sm:gap-3 rounded-full bg-gradient-to-b from-[#9B48F6] via-[#7525E0] to-[#5112B2] hover:brightness-105 active:scale-[0.99] transition-all px-6 sm:px-11 py-2.5 sm:py-3.5 min-h-[46px] sm:min-h-[58px] sm:min-w-[420px] text-[15px] sm:text-[1.3rem] font-bold text-white whitespace-nowrap shadow-[0_12px_26px_-6px_rgba(96,32,184,0.52),inset_0_1px_1px_rgba(255,255,255,0.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
           >
             <span>Complete Your Profile Now</span>
             <ArrowRight className="w-4 h-4 sm:w-5.5 sm:h-5.5 shrink-0" strokeWidth={2.6} aria-hidden="true" />

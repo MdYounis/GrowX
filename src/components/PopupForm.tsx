@@ -1008,7 +1008,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                 {submittedRecord.redirect_url && (
                   <a
                     href={submittedRecord.redirect_url}
-                    className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)]"
+                    className="growx-gradient-btn growx-wave-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)]"
                   >
                     <span>Complete Profile</span>
                     <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1074,7 +1074,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                       type="button"
                       disabled={isVerifyingPayment || isCheckingStatus}
                       onClick={() => launchRazorpayCheckout(submittedRecord)}
-                      className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
+                      className="growx-gradient-btn growx-wave-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed"
                     >
                       {isVerifyingPayment ? (
                         <>
@@ -1119,7 +1119,7 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                   <div className="space-y-2.5">
                     <a
                       href={submittedRecord.checkout_url}
-                      className="growx-gradient-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white"
+                      className="growx-gradient-btn growx-wave-btn w-full min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full px-6 py-3 text-base font-bold text-white"
                     >
                       <span>Proceed to Razorpay Checkout</span>
                       <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1515,11 +1515,11 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                 </div>
 
                 {/* FULL-WIDTH SUBMIT BUTTON + ALREADY PAID RE-VERIFY */}
-                <div className="pt-1 space-y-2">
+                <div className="pt-1.5 space-y-3">
                   <button
                     type="submit"
                     disabled={isSubmitting || isReverifyingFromForm}
-                    className="growx-gradient-btn w-full min-h-[48px] sm:min-h-[52px] inline-flex items-center justify-center gap-2.5 rounded-full px-7 py-3 text-base sm:text-[17px] font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+                    className="growx-gradient-btn growx-wave-btn w-full min-h-[48px] sm:min-h-[52px] inline-flex items-center justify-center gap-2.5 rounded-full px-7 py-3 text-base sm:text-[17px] font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
                   >
                     {isSubmitting ? (
                       <>

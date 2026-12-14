@@ -1654,7 +1654,7 @@ export const FamilyProfileFormPage: React.FC = () => {
                         e.preventDefault();
                         handleNextStep();
                       }}
-                      className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#6D28D9] to-[#9333EA] hover:brightness-105 active:scale-[0.99] px-7 py-3 min-h-[48px] text-[15px] sm:text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+                      className="growx-wave-btn inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#6D28D9] to-[#9333EA] hover:brightness-105 active:scale-[0.99] px-7 py-3 min-h-[48px] text-[15px] sm:text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
                     >
                       <span>
                         Aage Badhein (Step {currentStep + 1}/{TOTAL_FORM_STEPS})
@@ -1670,7 +1670,7 @@ export const FamilyProfileFormPage: React.FC = () => {
                       key="submit-profile-btn"
                       type="submit"
                       disabled={isSubmitting}
-                      className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#6D28D9] to-[#9333EA] hover:brightness-105 active:scale-[0.99] px-8 py-3 min-h-[50px] text-[15.5px] sm:text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] transition-all disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
+                      className="growx-wave-btn inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#6D28D9] to-[#9333EA] hover:brightness-105 active:scale-[0.99] px-8 py-3 min-h-[50px] text-[15.5px] sm:text-base font-bold text-white shadow-[0_14px_30px_-8px_rgba(109,40,217,0.52)] transition-all disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6D28D9] focus-visible:ring-offset-2"
                     >
                       {isSubmitting ? (
                         <>

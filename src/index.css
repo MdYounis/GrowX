@@ -159,6 +159,14 @@
   animation-delay: 1.1s;
 }
 
+.growx-wave-btn:disabled::before,
+.growx-wave-btn:disabled::after,
+.growx-wave-btn-light:disabled::before,
+.growx-wave-btn-light:disabled::after {
+  animation: none;
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .growx-wave-btn::before,
   .growx-wave-btn::after,
