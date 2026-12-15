@@ -51,6 +51,34 @@
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="dns-prefetch" href="https://checkout.razorpay.com" />
+    <link rel="preconnect" href="https://checkout.razorpay.com" crossorigin />
+    <link
+      rel="preload"
+      as="image"
+      type="image/webp"
+      href="/assets/web/growx-logo.webp"
+      fetchpriority="high"
+    />
+    <script>
+      (function () {
+        var p = window.location.pathname.replace(/\/+$/, '') || '/';
+        var href =
+          p === '/' || p === '/thank-you'
+            ? '/assets/web/growx-hero-students.webp'
+            : p === '/family-profile' || p === '/profile-form'
+              ? '/assets/web/growx-popup-student.webp'
+              : '';
+        if (!href) return;
+        var l = document.createElement('link');
+        l.rel = 'preload';
+        l.as = 'image';
+        l.type = 'image/webp';
+        l.href = href;
+        l.setAttribute('fetchpriority', 'high');
+        document.head.appendChild(l);
+      })();
+    </script>
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700;800&display=swap"
       rel="stylesheet"

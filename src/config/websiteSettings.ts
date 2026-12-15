@@ -13,24 +13,20 @@ export const SITE_CONFIG = {
   priceLabel: '₹99',
   billingInterval: 'month',
   assets: {
-    // Original transparent GrowX logo (unmodified)
-    logo: '/assets/aistudio/file_00000000fd9882118caf087a22cd8e5c_107513d7.png',
-    // Three-student hero group with upward purple arrow (transparent PNG)
-    heroStudents: '/assets/aistudio/file_0000000037ec8211abe1bad6fbbb2df4_c90825c3.png',
-    // Three student testimonial portraits sprite (2172x724, exact 3:1 transparent PNG)
-    testimonialPortraits:
-      '/assets/aistudio/file_00000000d68c82118555de0a03a1d1e0_5283dda2.png',
-    // Excited student girl holding chocolate bar (transparent PNG)
-    membershipGirl: '/assets/aistudio/file_00000000da088211bf302f747733711b_131892ae.png',
-    // Chocolate pieces splash graphic (transparent PNG)
-    chocolatePieces:
-      '/assets/aistudio/file_000000005ca8821194b6fc118108a793_a168815f.png',
-    // Celebrating solo male student with raised fist (transparent PNG)
-    finalCtaStudent:
-      '/assets/aistudio/file_0000000061748211a1fac6a7478ee57f_ac1b4b04.png',
-    // Smiling male student giving thumbs-up in purple hoodie for registration popup (transparent PNG)
-    popupStudent:
-      '/assets/aistudio/file_000000001098821183c5c3cd86bad72d_f948a7c8.png',
+    // Optimized transparent WebP GrowX logo (600x200, 22 KB — 96.5% smaller than raw PNG)
+    logo: '/assets/web/growx-logo.webp',
+    // Three-student hero group with upward purple arrow (1100x562 transparent WebP, 100 KB)
+    heroStudents: '/assets/web/growx-hero-students.webp',
+    // Three student testimonial portraits sprite (900x300, exact 3:1 transparent WebP, 59 KB)
+    testimonialPortraits: '/assets/web/growx-testimonials.webp',
+    // Excited student girl holding chocolate bar (760x599 transparent WebP, 95 KB)
+    membershipGirl: '/assets/web/growx-membership-girl.webp',
+    // Chocolate pieces splash graphic (640x427 transparent WebP, 43 KB)
+    chocolatePieces: '/assets/web/growx-chocolate-splash.webp',
+    // Celebrating solo male student with raised fist (760x507 transparent WebP, 61 KB)
+    finalCtaStudent: '/assets/web/growx-cta-student.webp',
+    // Smiling male student giving thumbs-up in purple hoodie for registration popup (540x360 transparent WebP, 33 KB)
+    popupStudent: '/assets/web/growx-popup-student.webp',
   },
   // Central configurable membership checkout URL (used by ALL "Join GrowX" CTAs)
   checkoutUrl: resolveSafeUrl(import.meta.env.VITE_CHECKOUT_URL),

@@ -360,8 +360,10 @@ export const ThankYouPage: React.FC = () => {
           <img
             src={SITE_CONFIG.assets.logo}
             alt="GrowX by Wavorz Services"
-            width={2172}
-            height={724}
+            width={600}
+            height={200}
+            fetchPriority="high"
+            decoding="async"
             className="h-11 sm:h-13 w-auto object-contain select-none mb-8"
             referrerPolicy="no-referrer"
           />
@@ -385,8 +387,10 @@ export const ThankYouPage: React.FC = () => {
           <img
             src={SITE_CONFIG.assets.logo}
             alt="GrowX by Wavorz Services"
-            width={2172}
-            height={724}
+            width={600}
+            height={200}
+            fetchPriority="high"
+            decoding="async"
             className="h-11 sm:h-13 w-auto object-contain select-none mb-8"
             referrerPolicy="no-referrer"
           />
@@ -452,8 +456,10 @@ export const ThankYouPage: React.FC = () => {
           <img
             src={SITE_CONFIG.assets.logo}
             alt="GrowX by Wavorz Services"
-            width={2172}
-            height={724}
+            width={600}
+            height={200}
+            fetchPriority="high"
+            decoding="async"
             className="h-9 sm:h-14 md:h-[64px] w-auto object-contain select-none mx-auto"
             referrerPolicy="no-referrer"
           />
@@ -497,8 +503,10 @@ export const ThankYouPage: React.FC = () => {
             <img
               src={SITE_CONFIG.assets.heroStudents}
               alt="Three smiling Indian college students carrying notebooks and a laptop with the purple GrowX upward growth arrow"
-              width={1755}
-              height={896}
+              width={1100}
+              height={562}
+              fetchPriority="high"
+              decoding="async"
               className="relative z-10 w-full max-w-[270px] sm:max-w-[530px] h-auto object-contain object-bottom select-none drop-shadow-[0_12px_22px_rgba(109,40,217,0.12)]"
               referrerPolicy="no-referrer"
               onError={() => setStudentImgFailed(true)}

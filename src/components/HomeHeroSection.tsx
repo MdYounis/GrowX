@@ -81,8 +81,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               <img
                 src={SITE_CONFIG.assets.heroStudents}
                 alt="Three smiling Indian college students carrying notebooks and a laptop with the purple GrowX upward growth arrow"
-                width={1755}
-                height={896}
+                width={1100}
+                height={562}
                 fetchPriority="high"
                 decoding="async"
                 className="w-full max-w-[310px] sm:max-w-[460px] lg:max-w-[520px] h-auto object-contain select-none drop-shadow-[0_14px_26px_rgba(109,40,217,0.14)]"

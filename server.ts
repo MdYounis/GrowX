@@ -860,6 +860,12 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    // Allow browser caching of optimized static WebP/email assets during dev sessions for snappy repeat navigation
+    app.use('/assets/web', (_req, res, next) => {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      next();
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -868,9 +874,116 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distDir, { maxAge: '7d' }));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const MIME_BY_EXT: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml; charset=utf-8',
+      '.html': 'text/html; charset=utf-8',
+    };
+
+    const getAssetCacheControl = (relPath: string): string => {
+      const normalized = relPath.replace(/\\/g, '/');
+      if (normalized === 'index.html' || normalized.endsWith('/index.html')) {
+        return 'no-cache';
+      }
+      if (
+        /^assets\/[^/]+\.(?:js|css|woff2?)$/i.test(normalized)
+      ) {
+        return 'public, max-age=31536000, immutable';
+      }
+      if (
+        normalized.startsWith('assets/web/') ||
+        normalized.startsWith('assets/email/') ||
+        normalized === 'favicon.png'
+      ) {
+        return 'public, max-age=2592000, stale-while-revalidate=86400';
+      }
+      return 'public, max-age=604800';
+    };
+
+    // Serve build-time Brotli (.br) or Gzip (.gz) pre-compressed JS/CSS/SVG assets with zero runtime CPU cost
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      const ext = path.extname(req.path).toLowerCase();
+      const mimeType = MIME_BY_EXT[ext];
+      if (!mimeType || ext === '.html') {
+        next();
+        return;
+      }
+
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      const encodings: Array<{ enc: 'br' | 'gzip'; suffix: '.br' | '.gz' }> = [];
+      if (acceptEncoding.includes('br')) {
+        encodings.push({ enc: 'br', suffix: '.br' });
+      }
+      if (acceptEncoding.includes('gzip')) {
+        encodings.push({ enc: 'gzip', suffix: '.gz' });
+      }
+      if (encodings.length === 0) {
+        next();
+        return;
+      }
+
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(req.path).replace(/^\/+/, '');
+      } catch {
+        next();
+        return;
+      }
+      const resolved = path.resolve(distDir, decodedPath);
+      if (!resolved.startsWith(distDir + path.sep)) {
+        next();
+        return;
+      }
+
+      for (const { enc, suffix } of encodings) {
+        const compressedPath = `${resolved}${suffix}`;
+        if (fs.existsSync(compressedPath)) {
+          res.setHeader('Content-Encoding', enc);
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Type', mimeType);
+          res.setHeader('Cache-Control', getAssetCacheControl(decodedPath));
+          res.sendFile(compressedPath);
+          return;
+        }
+      }
+      next();
+    });
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          const relPath = path.relative(distDir, filePath);
+          res.setHeader('Cache-Control', getAssetCacheControl(relPath));
+        },
+      }),
+    );
+
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    const indexHtmlBrPath = `${indexHtmlPath}.br`;
+    const indexHtmlGzPath = `${indexHtmlPath}.gz`;
+
+    app.get('*', (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      if (acceptEncoding.includes('br') && fs.existsSync(indexHtmlBrPath)) {
+        res.setHeader('Content-Encoding', 'br');
+        res.sendFile(indexHtmlBrPath);
+        return;
+      }
+      if (acceptEncoding.includes('gzip') && fs.existsSync(indexHtmlGzPath)) {
+        res.setHeader('Content-Encoding', 'gzip');
+        res.sendFile(indexHtmlGzPath);
+        return;
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 

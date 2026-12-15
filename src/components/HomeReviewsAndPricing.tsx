@@ -53,9 +53,9 @@ export const ReviewsAndMembership: React.FC<ReviewsAndMembershipProps> = ({
                       <img
                         src={SITE_CONFIG.assets.testimonialPortraits}
                         alt={review.alt}
-                        width={2172}
-                        height={724}
-                        loading="lazy"
+                        width={900}
+                        height={300}
+                        fetchPriority="low"
                         decoding="async"
                         className={`w-[300%] max-w-none h-full object-cover ${PORTRAIT_OFFSET_CLASS[review.slotIndex]}`}
                         referrerPolicy="no-referrer"
@@ -126,9 +126,9 @@ export const ReviewsAndMembership: React.FC<ReviewsAndMembershipProps> = ({
                   <img
                     src={SITE_CONFIG.assets.membershipGirl}
                     alt="Excited Indian college student holding a chocolate bar representing affordable GrowX Membership"
-                    width={1413}
-                    height={1113}
-                    loading="lazy"
+                    width={760}
+                    height={599}
+                    fetchPriority="low"
                     decoding="async"
                     className="w-full max-w-[260px] sm:max-w-[310px] lg:max-w-[340px] h-auto object-contain select-none"
                     referrerPolicy="no-referrer"

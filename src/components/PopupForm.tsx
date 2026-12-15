@@ -910,9 +910,9 @@ export const RegistrationPopup: React.FC<RegistrationPopupProps> = ({
                   <img
                     src={SITE_CONFIG.assets.popupStudent}
                     alt="Smiling Indian student in purple hoodie giving a thumbs up"
-                    width={1536}
-                    height={1024}
-                    loading="lazy"
+                    width={540}
+                    height={360}
+                    fetchPriority="high"
                     decoding="async"
                     className="w-full max-w-[165px] sm:max-w-[285px] -ml-1 sm:-ml-2 h-auto object-contain object-bottom select-none drop-shadow-[0_10px_20px_rgba(48,20,92,0.14)]"
                     referrerPolicy="no-referrer"

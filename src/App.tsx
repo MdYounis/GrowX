@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Loader2, RefreshCw, X } from 'lucide-react';
 import { SITE_CONFIG } from './config/websiteSettings';
 import {
@@ -11,14 +11,6 @@ import { BenefitsAndProgrammes } from './components/HomeBenefitsAndProgrammes';
 import { ReviewsAndMembership } from './components/HomeReviewsAndPricing';
 import { StepsFaqAndCta } from './components/HomeHowItWorksAndFaqs';
 import { Footer } from './components/WebsiteFooter';
-import { HowItWorksVideoModal } from './components/HowItWorksVideoPopup';
-import { RegistrationPopup } from './components/PopupForm';
-import { ThankYouPage } from './components/PaymentThankYouPage';
-import {
-  PrivacyPolicyPage,
-  TermsAndConditionsPage,
-} from './components/PrivacyAndTermsPages';
-import { FamilyProfileFormPage } from './components/StudentProfileForm';
 import { pushPermittedAdEvent } from './utils/adTracking';
 import {
   buildStatusPollUrl,
@@ -27,6 +19,63 @@ import {
   loadPendingPayment,
   type PendingPaymentContext,
 } from './utils/pendingPaymentStorage';
+
+const loadRegistrationPopup = () =>
+  import('./components/PopupForm').then((m) => ({ default: m.RegistrationPopup }));
+const RegistrationPopup = lazy(loadRegistrationPopup);
+
+const HowItWorksVideoModal = lazy(() =>
+  import('./components/HowItWorksVideoPopup').then((m) => ({
+    default: m.HowItWorksVideoModal,
+  })),
+);
+
+const ThankYouPage = lazy(() =>
+  import('./components/PaymentThankYouPage').then((m) => ({
+    default: m.ThankYouPage,
+  })),
+);
+
+const FamilyProfileFormPage = lazy(() =>
+  import('./components/StudentProfileForm').then((m) => ({
+    default: m.FamilyProfileFormPage,
+  })),
+);
+
+const PrivacyPolicyPage = lazy(() =>
+  import('./components/PrivacyAndTermsPages').then((m) => ({
+    default: m.PrivacyPolicyPage,
+  })),
+);
+
+const TermsAndConditionsPage = lazy(() =>
+  import('./components/PrivacyAndTermsPages').then((m) => ({
+    default: m.TermsAndConditionsPage,
+  })),
+);
+
+function PageLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="min-h-[60vh] bg-gradient-to-b from-[#F5EEFF] via-[#FBF8FF] to-[#F4ECFF] flex flex-col items-center justify-center px-4 py-16 text-center"
+    >
+      <img
+        src={SITE_CONFIG.assets.logo}
+        alt="GrowX by Wavorz Services"
+        width={600}
+        height={200}
+        fetchPriority="high"
+        decoding="async"
+        className="h-10 sm:h-12 w-auto object-contain select-none mb-5"
+        referrerPolicy="no-referrer"
+      />
+      <Loader2 className="w-7 h-7 text-[#6D28D9] animate-spin" aria-hidden="true" />
+      <span className="sr-only">Loading GrowX…</span>
+    </div>
+  );
+}
 
 function normalizePath(pathname: string): string {
   return pathname.replace(/\/+$/, '') || '/';
@@ -128,11 +177,19 @@ export default function App() {
   const { pathname } = locationState;
 
   if (pathname === '/thank-you') {
-    return <ThankYouPage />;
+    return (
+      <Suspense fallback={<PageLoadingFallback />}>
+        <ThankYouPage />
+      </Suspense>
+    );
   }
 
   if (pathname === '/family-profile' || pathname === '/profile-form') {
-    return <FamilyProfileFormPage />;
+    return (
+      <Suspense fallback={<PageLoadingFallback />}>
+        <FamilyProfileFormPage />
+      </Suspense>
+    );
   }
 
   if (
@@ -164,8 +221,8 @@ function NotFoundPage({ onNavigate }: { onNavigate: (to: string) => void }) {
       <img
         src={SITE_CONFIG.assets.logo}
         alt="GrowX by Wavorz Services"
-        width={2172}
-        height={724}
+        width={600}
+        height={200}
         decoding="async"
         className="h-11 sm:h-13 w-auto object-contain select-none mb-8"
         referrerPolicy="no-referrer"
@@ -204,6 +261,7 @@ interface GrowXShellProps {
 
 function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
   const [registrationOpen, setRegistrationOpen] = useState(false);
+  const [hasOpenedRegistration, setHasOpenedRegistration] = useState(false);
   const [registrationDraft, setRegistrationDraft] =
     useState<RegistrationFormDraft>(INITIAL_REGISTRATION_DRAFT);
   const [videoOpen, setVideoOpen] = useState(false);
@@ -213,6 +271,32 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
   const [isCheckingPending, setIsCheckingPending] = useState(false);
   const triggerElementRef = useRef<HTMLElement | null>(null);
   const resumeRedirectedRef = useRef(false);
+
+  // Gently warm the signup popup chunk once the main landing page is idle so clicking "Join GrowX" feels instant
+  useEffect(() => {
+    if (currentPath !== '/' || hasOpenedRegistration) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(
+        () => {
+          void loadRegistrationPopup();
+        },
+        { timeout: 2500 },
+      );
+      return () => {
+        if (typeof win.cancelIdleCallback === 'function') {
+          win.cancelIdleCallback(idleId);
+        }
+      };
+    }
+    const timer = window.setTimeout(() => {
+      void loadRegistrationPopup();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [currentPath, hasOpenedRegistration]);
 
   const checkPendingPaymentStatus = useCallback(
     async (ctx: PendingPaymentContext): Promise<boolean> => {
@@ -317,6 +401,7 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
       page_path: currentPath,
       cta_source: 'join_growx_button',
     });
+    setHasOpenedRegistration(true);
     setRegistrationOpen(true);
   }, [currentPath]);
 
@@ -372,9 +457,13 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
 
       <main id="main-content" className="flex-1">
         {currentPath === '/privacy-policy' ? (
-          <PrivacyPolicyPage onNavigate={onNavigate} />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <PrivacyPolicyPage onNavigate={onNavigate} />
+          </Suspense>
         ) : currentPath === '/terms-and-conditions' ? (
-          <TermsAndConditionsPage onNavigate={onNavigate} />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <TermsAndConditionsPage onNavigate={onNavigate} />
+          </Suspense>
         ) : (
           <>
             {/* SECTIONS 02 & 03: Hero + Top Trust Strip */}
@@ -398,20 +487,28 @@ function GrowXShell({ currentPath, onNavigate }: GrowXShellProps) {
       {/* SECTION 12: Shared Deep-Purple Footer with ONLY 2 Legal Links */}
       <Footer currentPath={currentPath} onNavigate={onNavigate} />
 
-      {/* Reusable Registration Popup connected to every Join GrowX membership CTA */}
-      <RegistrationPopup
-        open={registrationOpen}
-        draft={registrationDraft}
-        onDraftChange={setRegistrationDraft}
-        onResetDraft={() => setRegistrationDraft(INITIAL_REGISTRATION_DRAFT)}
-        onClose={handleCloseRegistration}
-        onPrivacyPolicyClick={handlePrivacyPolicyClick}
-      />
+      {/* Reusable Registration Popup connected to every Join GrowX membership CTA (lazy-loaded) */}
+      {hasOpenedRegistration && (
+        <Suspense fallback={null}>
+          <RegistrationPopup
+            open={registrationOpen}
+            draft={registrationDraft}
+            onDraftChange={setRegistrationDraft}
+            onResetDraft={() => setRegistrationDraft(INITIAL_REGISTRATION_DRAFT)}
+            onClose={handleCloseRegistration}
+            onPrivacyPolicyClick={handlePrivacyPolicyClick}
+          />
+        </Suspense>
+      )}
 
-      <HowItWorksVideoModal
-        open={videoOpen}
-        onClose={() => setVideoOpen(false)}
-      />
+      {videoOpen && (
+        <Suspense fallback={null}>
+          <HowItWorksVideoModal
+            open={videoOpen}
+            onClose={() => setVideoOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Non-intrusive Auto-Resume Banner when returning from mobile UPI app after checkout */}
       {currentPath === '/' && pendingPayment && !registrationOpen && (

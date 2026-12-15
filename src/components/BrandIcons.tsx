@@ -142,8 +142,8 @@ export const GrowXLogo: React.FC<GrowXLogoProps> = ({
         <img
           src={SITE_CONFIG.assets.logo}
           alt="GrowX by Wavorz Services"
-          width={2172}
-          height={724}
+          width={600}
+          height={200}
           loading="lazy"
           decoding="async"
           className="h-8 sm:h-9 w-auto object-contain select-none"
@@ -158,8 +158,9 @@ export const GrowXLogo: React.FC<GrowXLogoProps> = ({
       <img
         src={SITE_CONFIG.assets.logo}
         alt="GrowX by Wavorz Services"
-        width={2172}
-        height={724}
+        width={600}
+        height={200}
+        fetchPriority="high"
         decoding="async"
         className="h-9 sm:h-10 md:h-11 w-auto object-contain select-none"
         referrerPolicy="no-referrer"

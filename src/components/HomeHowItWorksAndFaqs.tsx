@@ -223,9 +223,9 @@ export const StepsFaqAndCta: React.FC<StepsFaqAndCtaProps> = ({
                 <img
                   src={SITE_CONFIG.assets.finalCtaStudent}
                   alt="Celebrating Indian college student in a purple hoodie raising his fist in excitement"
-                  width={1536}
-                  height={1024}
-                  loading="lazy"
+                  width={760}
+                  height={507}
+                  fetchPriority="low"
                   decoding="async"
                   className="w-full max-w-[340px] sm:max-w-[380px] lg:max-w-[430px] h-auto object-contain object-bottom select-none"
                   referrerPolicy="no-referrer"

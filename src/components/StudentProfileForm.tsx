@@ -494,8 +494,10 @@ export const FamilyProfileFormPage: React.FC = () => {
             <img
               src={SITE_CONFIG.assets.logo}
               alt="GrowX by Wavorz Services"
-              width={2172}
-              height={724}
+              width={600}
+              height={200}
+              fetchPriority="high"
+              decoding="async"
               className="h-9 sm:h-11 w-auto object-contain select-none"
               referrerPolicy="no-referrer"
             />
@@ -530,8 +532,10 @@ export const FamilyProfileFormPage: React.FC = () => {
                   <img
                     src={SITE_CONFIG.assets.popupStudent}
                     alt="Smiling Indian student in purple hoodie giving a thumbs up"
-                    width={1536}
-                    height={1024}
+                    width={540}
+                    height={360}
+                    fetchPriority="high"
+                    decoding="async"
                     className="w-full max-w-[140px] sm:max-w-[215px] -ml-1 h-auto object-contain object-bottom select-none drop-shadow-[0_10px_20px_rgba(45,27,105,0.16)]"
                     referrerPolicy="no-referrer"
                     onError={() => setStudentImgFailed(true)}
