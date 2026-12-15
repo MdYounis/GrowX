@@ -326,14 +326,16 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
   );
   assert.equal(badEmail, 'not_configured');
 
-  // 3. Enabled & configured -> sends welcome email over TLS port 465
+  // 3. Enabled & configured -> sends welcome email over TLS port 465 with hosted HTTPS images and ZERO file attachments
   let sentTo = '';
   let sentSubject = '';
   let sentSecure = false;
+  let sentHtml = '';
+  let sentAttachmentsCount = -1;
   const sentStatus = await sendProfileCompletionWelcomeEmail(
     details,
     {
-      appUrl: 'https://wavorzservices.com',
+      appUrl: 'http://localhost:3000',
       emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
       smtpPort: 465,
@@ -346,13 +348,20 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
         sentTo = opts.to;
         sentSubject = opts.subject;
         sentSecure = opts.secure;
+        sentHtml = opts.html;
+        sentAttachmentsCount = opts.attachments?.length ?? 0;
       },
     },
   );
   assert.equal(sentStatus, 'sent');
   assert.equal(sentTo, 'younismd93@gmail.com');
   assert.equal(sentSecure, true);
+  assert.equal(sentAttachmentsCount, 0);
   assert.ok(sentSubject.includes('Welcome to GrowX'));
+  assert.ok(sentHtml.includes('https://wavorzservices.com/assets/email/growx-logo.png'));
+  assert.ok(sentHtml.includes('https://wavorzservices.com/assets/email/growx-welcome-students.jpg'));
+  assert.equal(sentHtml.includes('cid:'), false);
+  assert.equal(sentHtml.includes('http://localhost'), false);
 
   // 4. Transporter failure returns failed without throwing
   const failStatus = await sendProfileCompletionWelcomeEmail(

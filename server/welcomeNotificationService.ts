@@ -214,6 +214,30 @@ export function resolveSafePublicOrigin(rawAppUrl?: string): string {
 }
 
 /**
+ * Ensures hosted email image URLs always point to a publicly reachable HTTPS origin
+ * (never localhost/127.0.0.1 or plain http://), matching wavorzservices.com for Gmail trust.
+ */
+export function resolveEmailPublicAssetOrigin(rawAppUrl?: string): string {
+  const candidate = rawAppUrl?.trim();
+  if (!candidate) return DEFAULT_PUBLIC_ORIGIN;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    const isLocal =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local');
+    if (parsed.protocol === 'https:' && !isLocal) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall back to canonical production domain
+  }
+  return DEFAULT_PUBLIC_ORIGIN;
+}
+
+/**
  * Normalizes a WhatsApp number to Meta WhatsApp Cloud API format (digits only, with country code).
  * Examples: "+91 9858960633" -> "919858960633", "9858960633" -> "919858960633".
  */
@@ -372,7 +396,7 @@ export function buildProfileCompletionWelcomeEmailContent(
   html: string;
   attachments: EmailInlineAttachment[];
 } {
-  const origin = resolveSafePublicOrigin(appUrl);
+  const origin = resolveEmailPublicAssetOrigin(appUrl);
   const assetMode: EmailAssetMode =
     options.assetMode ?? (options.useCidAttachments === true ? 'cid' : 'public_url');
   const attachments: EmailInlineAttachment[] = [];
@@ -574,7 +598,7 @@ export function buildProfileCompletionWelcomeEmailContent(
                       <table role="presentation" cellspacing="0" cellpadding="0" class="hero-badge-table" style="background-color:#F5F0FF;border:1px solid #E2D4FE;border-radius:10px;">
                         <tr>
                           <td valign="middle" style="padding:8px 8px 8px 12px;">
-                            <img src="${checkIconSrc}" alt="Verified" width="26" height="26" style="display:block;width:26px;height:26px;border:0;" />
+                            <img src="${checkIconSrc}" alt="" width="26" height="26" style="display:block;width:26px;height:26px;border:0;" />
                           </td>
                           <td valign="middle" style="padding:8px 14px 8px 2px;text-align:left;">
                             <div style="font-size:13.5px;line-height:1.3;font-weight:700;color:#2D1B69;">
@@ -614,18 +638,18 @@ export function buildProfileCompletionWelcomeEmailContent(
                         ${
                           safeMemberIdHtml
                             ? `<tr>
-                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Member ID</td>
-                          <td style="padding:2px 0;color:#1F1638;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">${safeMemberIdHtml}</td>
+                          <td width="112" style="padding:3px 8px 3px 0;color:#5E4E84;font-weight:600;white-space:nowrap;">Member ID</td>
+                          <td style="padding:3px 0;color:#1F1638;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap;">${safeMemberIdHtml}</td>
                         </tr>`
                             : ''
                         }
                         <tr>
-                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Profile Status</td>
-                          <td style="padding:2px 0;color:#6D28D9;font-weight:700;">Active &amp; Complete</td>
+                          <td width="112" style="padding:3px 8px 3px 0;color:#5E4E84;font-weight:600;white-space:nowrap;">Profile Status</td>
+                          <td style="padding:3px 0;color:#6D28D9;font-weight:700;">Active &amp; Complete</td>
                         </tr>
                         <tr>
-                          <td width="130" style="padding:2px 0;color:#5E4E84;font-weight:600;">Students Added</td>
-                          <td style="padding:2px 0;color:#1F1638;font-weight:600;">${studentSummaryValueHtml}</td>
+                          <td width="112" style="padding:3px 8px 3px 0;color:#5E4E84;font-weight:600;white-space:nowrap;">Students Added</td>
+                          <td style="padding:3px 0;color:#1F1638;font-weight:600;">${studentSummaryValueHtml}</td>
                         </tr>
                       </table>
                     </td>
@@ -643,7 +667,7 @@ export function buildProfileCompletionWelcomeEmailContent(
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F7F3FF;border:1px solid #E8DDFF;border-radius:12px;">
                   <tr>
                     <td width="33.33%" valign="top" align="center" class="feature-col" style="padding:18px 12px;border-right:1px solid #E5DAFE;text-align:center;">
-                      <img src="${whatsappIconSrc}" alt="Weekly Updates" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <img src="${whatsappIconSrc}" alt="" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
                       <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
                         Weekly Updates
                       </div>
@@ -652,7 +676,7 @@ export function buildProfileCompletionWelcomeEmailContent(
                       </div>
                     </td>
                     <td width="33.33%" valign="top" align="center" class="feature-col" style="padding:18px 12px;border-right:1px solid #E5DAFE;text-align:center;">
-                      <img src="${bellIconSrc}" alt="Important Alerts" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <img src="${bellIconSrc}" alt="" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
                       <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
                         Important Alerts
                       </div>
@@ -661,7 +685,7 @@ export function buildProfileCompletionWelcomeEmailContent(
                       </div>
                     </td>
                     <td width="33.33%" valign="top" align="center" class="feature-col feature-col-last" style="padding:18px 12px;text-align:center;">
-                      <img src="${mailIconSrc}" alt="Email Notifications" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
+                      <img src="${mailIconSrc}" alt="" width="32" height="32" style="display:block;width:32px;height:32px;border:0;margin:0 auto 8px;" />
                       <div style="font-size:14px;line-height:1.3;font-weight:800;color:#2D1B69;margin-bottom:5px;">
                         Email Notifications
                       </div>
@@ -906,7 +930,7 @@ export function renderWelcomeEmailInboxPreviewHtml(
         </div>
         <div class="inbox-meta-row">
           <span class="inbox-meta-label">Delivery:</span>
-          <span class="inbox-meta-val">Hostinger SMTP (TLS 465) &bull; Inline CID Images (zero broken links in Gmail/Outlook)</span>
+          <span class="inbox-meta-val">Hostinger SMTP (TLS 465) &bull; Hosted HTTPS Images on wavorzservices.com (zero file attachments in Gmail/Outlook)</span>
         </div>
       </section>
 
@@ -1225,9 +1249,12 @@ export async function sendProfileCompletionWelcomeEmail(
   const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
 
   try {
-    const { subject, text, html, attachments } =
+    // Use domain-aligned HTTPS image URLs (`https://wavorzservices.com/assets/email/...`)
+    // with ZERO MIME attachments so Gmail/Outlook never dumps images as downloadable files
+    // at the bottom of the email and never flags multi-attachment spam heuristics.
+    const { subject, text, html } =
       buildProfileCompletionWelcomeEmailContent(details, config.appUrl, {
-        useCidAttachments: true,
+        assetMode: 'public_url',
       });
     await sendMailImpl({
       host: smtpHost,
@@ -1240,7 +1267,6 @@ export async function sendProfileCompletionWelcomeEmail(
       subject,
       text,
       html,
-      attachments,
     });
     return 'sent';
   } catch (err) {
