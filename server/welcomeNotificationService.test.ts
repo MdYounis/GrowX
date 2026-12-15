@@ -60,11 +60,12 @@ test('normalizeWhatsAppDigits converts Indian 10-digit and E.164 numbers to Clou
   assert.equal(normalizeWhatsAppDigits('123'), '');
 });
 
-test('Email and SMS remain strictly DISABLED by default even when SMTP vars exist', async () => {
+test('Post-payment email ("Complete Your Student Profile Now") stays strictly DISABLED even when emailEnabled and SMTP vars are set', async () => {
   let mailCalled = false;
   const res = await sendWelcomeNotifications(
     sampleMember,
     {
+      emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
       smtpUser: 'team@wavorzservices.com',
       smtpPass: 'secret',
@@ -326,7 +327,7 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
   );
   assert.equal(badEmail, 'not_configured');
 
-  // 3. Enabled & configured -> sends welcome email over TLS port 465 with hosted HTTPS images and ZERO file attachments
+  // 3. Enabled & configured -> sends welcome email over TLS port 465 using Supabase CDN images (never localhost or *.run.app) and ZERO file attachments
   let sentTo = '';
   let sentSubject = '';
   let sentSecure = false;
@@ -335,7 +336,8 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
   const sentStatus = await sendProfileCompletionWelcomeEmail(
     details,
     {
-      appUrl: 'http://localhost:3000',
+      appUrl: 'https://ais-dev-example.asia-southeast1.run.app',
+      supabaseUrl: 'https://hhmjeywcrvpfkukfrwlh.supabase.co',
       emailEnabled: true,
       smtpHost: 'smtp.hostinger.com',
       smtpPort: 465,
@@ -358,10 +360,19 @@ test('sendProfileCompletionWelcomeEmail respects enable flag, validates SMTP con
   assert.equal(sentSecure, true);
   assert.equal(sentAttachmentsCount, 0);
   assert.ok(sentSubject.includes('Welcome to GrowX'));
-  assert.ok(sentHtml.includes('https://wavorzservices.com/assets/email/growx-logo.png'));
-  assert.ok(sentHtml.includes('https://wavorzservices.com/assets/email/growx-welcome-students.jpg'));
+  assert.ok(
+    sentHtml.includes(
+      'https://hhmjeywcrvpfkukfrwlh.supabase.co/storage/v1/object/public/email-assets/growx-logo.png',
+    ),
+  );
+  assert.ok(
+    sentHtml.includes(
+      'https://hhmjeywcrvpfkukfrwlh.supabase.co/storage/v1/object/public/email-assets/growx-welcome-students.jpg',
+    ),
+  );
   assert.equal(sentHtml.includes('cid:'), false);
   assert.equal(sentHtml.includes('http://localhost'), false);
+  assert.equal(sentHtml.includes('.run.app'), false);
 
   // 4. Transporter failure returns failed without throwing
   const failStatus = await sendProfileCompletionWelcomeEmail(

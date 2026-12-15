@@ -71,7 +71,6 @@ function triggerVerifiedWelcomeNotifications(
   eventType = 'payment.verified',
 ): void {
   if (!registrationService.claimWelcomeDispatch(welcomeMember)) return;
-  const emailEnabled = process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true';
   const smsEnabled = process.env.ENABLE_SMS_NOTIFICATIONS === 'true';
   void dispatchMakeScenarioEvent({
     scenario: 'scenario_2_payment_confirmation',
@@ -87,7 +86,7 @@ function triggerVerifiedWelcomeNotifications(
       razorpay_payment_id: welcomeMember.payment_id || '',
       membership_status: 'active',
       whatsapp_welcome_allowed: true,
-      email_enabled: emailEnabled,
+      email_enabled: false,
       sms_enabled: smsEnabled,
     },
   });
@@ -891,9 +890,11 @@ async function startServer() {
       ) {
         return 'public, max-age=31536000, immutable';
       }
+      if (normalized.startsWith('assets/email/')) {
+        return 'public, max-age=2592000, stale-while-revalidate=86400, no-transform';
+      }
       if (
         normalized.startsWith('assets/web/') ||
-        normalized.startsWith('assets/email/') ||
         normalized === 'favicon.png'
       ) {
         return 'public, max-age=2592000, stale-while-revalidate=86400';

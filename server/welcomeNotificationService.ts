@@ -38,7 +38,11 @@ export interface ProfileCompletionEmailDetails {
 
 export interface WelcomeNotificationConfig {
   appUrl?: string;
-  /** Future integration flag — MUST default to false per GrowX approved architecture */
+  /** Optional explicit HTTPS base URL for email assets (e.g. CDN / Supabase Storage public bucket) */
+  emailAssetBaseUrl?: string;
+  /** Supabase project URL used to derive the public `email-assets` Storage CDN bucket */
+  supabaseUrl?: string;
+  /** Enables Profile-Completion Welcome Email via SMTP (post-payment email stays permanently disabled) */
   emailEnabled?: boolean;
   /** Future integration flag — MUST default to false per GrowX approved architecture */
   smsEnabled?: boolean;
@@ -160,7 +164,7 @@ function readAssetAsDataUri(
 function buildEmailAssetRef(
   relAssetPath: string,
   cid: string,
-  publicOrigin: string,
+  assetBaseUrl: string,
   assetMode: EmailAssetMode,
   attachments: EmailInlineAttachment[],
   fallbackRelPath?: string,
@@ -183,7 +187,9 @@ function buildEmailAssetRef(
       return dataUri;
     }
   }
-  return `${publicOrigin}/${relAssetPath}`;
+  const cleanBase = assetBaseUrl.replace(/\/+$/, '');
+  const fileName = path.basename(relAssetPath);
+  return `${cleanBase}/${fileName}`;
 }
 
 export function escapeHtml(value: string): string {
@@ -215,7 +221,7 @@ export function resolveSafePublicOrigin(rawAppUrl?: string): string {
 
 /**
  * Ensures hosted email image URLs always point to a publicly reachable HTTPS origin
- * (never localhost/127.0.0.1 or plain http://), matching wavorzservices.com for Gmail trust.
+ * (never localhost/127.0.0.1, AI Studio auth-gated *.run.app URLs, or plain http://).
  */
 export function resolveEmailPublicAssetOrigin(rawAppUrl?: string): string {
   const candidate = rawAppUrl?.trim();
@@ -223,18 +229,68 @@ export function resolveEmailPublicAssetOrigin(rawAppUrl?: string): string {
   try {
     const parsed = new URL(candidate);
     const host = parsed.hostname.toLowerCase();
-    const isLocal =
+    const isPrivateOrPreview =
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
-      host.endsWith('.local');
-    if (parsed.protocol === 'https:' && !isLocal) {
+      host.endsWith('.local') ||
+      host.endsWith('.run.app');
+    if (parsed.protocol === 'https:' && !isPrivateOrPreview) {
       return parsed.origin;
     }
   } catch {
     // Fall back to canonical production domain
   }
   return DEFAULT_PUBLIC_ORIGIN;
+}
+
+/**
+ * Resolves the public HTTPS base URL for GrowX email images.
+ * Priority:
+ * 1. Explicit `EMAIL_ASSET_BASE_URL` override (if valid public HTTPS URL).
+ * 2. Supabase Storage public CDN (`https://<project>.supabase.co/storage/v1/object/public/email-assets`)
+ *    which bypasses Hostinger `hcdn` WAF blocks against Gmail's GoogleImageProxy.
+ * 3. Canonical public domain fallback (`https://wavorzservices.com/assets/email`).
+ */
+export function resolveEmailAssetBaseUrl(options: {
+  emailAssetBaseUrl?: string;
+  supabaseUrl?: string;
+  appUrl?: string;
+} = {}): string {
+  const explicit = options.emailAssetBaseUrl?.trim();
+  if (explicit) {
+    try {
+      const parsed = new URL(explicit);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        parsed.protocol === 'https:' &&
+        host !== 'localhost' &&
+        host !== '127.0.0.1' &&
+        !host.endsWith('.run.app')
+      ) {
+        return parsed.toString().replace(/\/+$/, '');
+      }
+    } catch {
+      // Ignore malformed override
+    }
+  }
+
+  const supabaseUrl = options.supabaseUrl?.trim();
+  if (supabaseUrl) {
+    try {
+      const parsed = new URL(supabaseUrl);
+      if (
+        parsed.protocol === 'https:' &&
+        parsed.hostname.toLowerCase().endsWith('.supabase.co')
+      ) {
+        return `${parsed.origin}/storage/v1/object/public/email-assets`;
+      }
+    } catch {
+      // Ignore malformed Supabase URL
+    }
+  }
+
+  return `${resolveEmailPublicAssetOrigin(options.appUrl)}/assets/email`;
 }
 
 /**
@@ -389,14 +445,23 @@ export function buildWelcomeEmailContent(
 export function buildProfileCompletionWelcomeEmailContent(
   details: ProfileCompletionEmailDetails,
   appUrl?: string,
-  options: { useCidAttachments?: boolean; assetMode?: EmailAssetMode } = {},
+  options: {
+    useCidAttachments?: boolean;
+    assetMode?: EmailAssetMode;
+    emailAssetBaseUrl?: string;
+    supabaseUrl?: string;
+  } = {},
 ): {
   subject: string;
   text: string;
   html: string;
   attachments: EmailInlineAttachment[];
 } {
-  const origin = resolveEmailPublicAssetOrigin(appUrl);
+  const assetBaseUrl = resolveEmailAssetBaseUrl({
+    emailAssetBaseUrl: options.emailAssetBaseUrl,
+    supabaseUrl: options.supabaseUrl,
+    appUrl,
+  });
   const assetMode: EmailAssetMode =
     options.assetMode ?? (options.useCidAttachments === true ? 'cid' : 'public_url');
   const attachments: EmailInlineAttachment[] = [];
@@ -420,7 +485,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       OFFICIAL_GROWX_LOGO_REL,
       'growx-official-logo',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
       OFFICIAL_GROWX_LOGO_FALLBACK_REL,
@@ -430,7 +495,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       WELCOME_HERO_STUDENTS_REL,
       'growx-welcome-students',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
     ),
@@ -439,7 +504,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       WELCOME_ICON_CHECK_REL,
       'growx-icon-check',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
     ),
@@ -448,7 +513,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       WELCOME_ICON_WHATSAPP_REL,
       'growx-icon-whatsapp',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
     ),
@@ -457,7 +522,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       WELCOME_ICON_BELL_REL,
       'growx-icon-bell',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
     ),
@@ -466,7 +531,7 @@ export function buildProfileCompletionWelcomeEmailContent(
     buildEmailAssetRef(
       WELCOME_ICON_MAIL_REL,
       'growx-icon-mail',
-      origin,
+      assetBaseUrl,
       assetMode,
       attachments,
     ),
@@ -1081,59 +1146,10 @@ export async function sendWelcomeNotifications(
 ): Promise<WelcomeNotificationResult> {
   const profileUrl = buildWelcomeProfileUrl(config.appUrl, member);
   const fetchImpl = deps.fetchFn ?? fetch;
-  const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
 
-  // Email MUST remain disabled unless explicitly enabled for a future phase
-  const emailPromise = (async (): Promise<ChannelDeliveryStatus> => {
-    if (config.emailEnabled !== true) {
-      return 'disabled';
-    }
-
-    const smtpHost = config.smtpHost?.trim();
-    const smtpUser = config.smtpUser?.trim();
-    const smtpPass = config.smtpPass?.trim();
-    const recipientEmail = sanitizeHeaderText(member.email || '', 160);
-
-    if (!smtpHost || !smtpUser || !smtpPass || !recipientEmail) {
-      return 'not_configured';
-    }
-
-    const parsedPort = Number(config.smtpPort) || 465;
-    const port =
-      Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
-        ? parsedPort
-        : 465;
-    const secure = port === 465;
-    const fromHeader =
-      sanitizeHeaderText(config.emailFrom || '', 160) ||
-      `GrowX by Wavorz Services <${smtpUser}>`;
-
-    try {
-      const { subject, text, html } = buildWelcomeEmailContent(
-        member,
-        profileUrl,
-      );
-      await sendMailImpl({
-        host: smtpHost,
-        port,
-        secure,
-        user: smtpUser,
-        pass: smtpPass,
-        from: fromHeader,
-        to: recipientEmail,
-        subject,
-        text,
-        html,
-      });
-      return 'sent';
-    } catch (err) {
-      console.warn('[Welcome Email] Failed to send welcome email', {
-        registration_id: member.registration_id,
-        reason: err instanceof Error ? err.message : 'unknown_error',
-      });
-      return 'failed';
-    }
-  })();
+  // Post-payment "Complete Your Student Profile Now" email is permanently disabled so customers
+  // receive ONLY the single branded Welcome Email after completing their Family & Student Profile.
+  const emailPromise = Promise.resolve<ChannelDeliveryStatus>('disabled');
 
   // SMS MUST remain disabled per approved GrowX architecture
   const smsStatus: ChannelDeliveryStatus =
@@ -1249,12 +1265,13 @@ export async function sendProfileCompletionWelcomeEmail(
   const sendMailImpl = deps.sendMailFn ?? defaultSendMail;
 
   try {
-    // Use domain-aligned HTTPS image URLs (`https://wavorzservices.com/assets/email/...`)
-    // with ZERO MIME attachments so Gmail/Outlook never dumps images as downloadable files
-    // at the bottom of the email and never flags multi-attachment spam heuristics.
+    // Serve images from Supabase Storage public CDN (bypassing Hostinger hcdn WAF blocks
+    // against Gmail's GoogleImageProxy) with ZERO MIME attachments for clean Primary Inbox delivery.
     const { subject, text, html } =
       buildProfileCompletionWelcomeEmailContent(details, config.appUrl, {
         assetMode: 'public_url',
+        emailAssetBaseUrl: config.emailAssetBaseUrl,
+        supabaseUrl: config.supabaseUrl,
       });
     await sendMailImpl({
       host: smtpHost,
@@ -1281,6 +1298,8 @@ export async function sendProfileCompletionWelcomeEmail(
 export function getWelcomeNotificationConfigFromEnv(): WelcomeNotificationConfig {
   return {
     appUrl: process.env.APP_URL,
+    emailAssetBaseUrl: process.env.EMAIL_ASSET_BASE_URL,
+    supabaseUrl: process.env.SUPABASE_URL,
     // Strictly disabled by default per GrowX Master Spec
     emailEnabled: process.env.ENABLE_EMAIL_NOTIFICATIONS === 'true',
     smsEnabled: process.env.ENABLE_SMS_NOTIFICATIONS === 'true',
